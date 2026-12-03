@@ -25,6 +25,9 @@
         "username": "REPLACE-LMS-USERNAME",
         "password": "REPLACE-LMS-PASSWORD"
       },
+      "upload": {
+        "files": "pdf | both | ask（第一次上传时问一次：只传 PDF / PDF+ipynb 都传 / 每次询问）"
+      },
       "cover": {
         "course_name": "可选：封面课程名称，缺省用 label"
       }

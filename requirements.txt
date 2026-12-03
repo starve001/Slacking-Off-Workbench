@@ -1,5 +1,6 @@
-# nbkit 本身只用标准库；下面是执行 notebook 与出 PDF 需要的包。
+# nbkit 本身只用标准库；下面是执行 notebook、出 PDF 与 LMS 爬取/上传需要的包。
 # matplotlib 可选（画图与探测中文字体），pypdf 可选（汇报页数）。
+requests>=2.28
 nbformat>=2.4
 nbconvert>=7.0
 jupyter-client>=7.0

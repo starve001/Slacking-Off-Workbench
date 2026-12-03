@@ -39,11 +39,23 @@ python scripts/nbkit.py set courses."大数据实验".output_dir=~/work/ml
 4. **数据地址**（可写"没有"）—— 课件点名的数据集在哪（绝对路径，可多个）；每份作业数据可能不同，
    不落盘。
 
+## 第一次上传到 LMS 前：问一次（按课程落盘）
+
+`upload` 发现 `courses.<k>.upload.files` 缺失时会打印三选题，照原样问：
+1. **默认只传 PDF（推荐）** → `python scripts/nbkit.py set courses.<k>.upload.files=pdf`
+2. **PDF + ipynb 都传** → `...=both`
+3. **每次询问** → `...=ask`
+
+`ask` 模式每次上传前再问一次“这次传什么”，本次用 `--files pdf|both` 传给命令，不改档案。
+不管哪种模式，提交前都要让用户看到 dry-run 计划并二次确认；已有提交时展示旧提交并等用户同意，
+再加 `--force`。
+
 ## 不该问的
 
 - `deliver_pattern`、`kernel`、`display_name`、`tools.print_pdf.path`：都有默认值或能自动探测，
   探测到了按提示落盘即可。
 - 日期（封面"完成时间"自动用今天）、课件 md 放哪（默认 `<output_dir>/courseware/`）。
+- `courses.<k>.upload.files`：不在初始化时问；第一次真正要上传到 LMS 时才问一次。
 - 课件里已经写明的东西（实验名、字段含义、步骤顺序）：那是"标准答案"，读课件，不是问用户。
 - 数据缺失之外的替代方案：数据集找不到要问，但"要不要顺手加一节调参"这种不要问——课件没有就不做。
 

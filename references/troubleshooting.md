@@ -20,3 +20,10 @@
 - **内核/进程画图或 matmul 静默崩（faulthandler 0xc06d007f，栈停在 numpy 调用行）** ⇒ conda 版 numpy 依赖 env 的 libblas.dll，渠道混搭致导出函数缺失（delay-load procedure not found）；纯元素级运算正常、`@`/画图崩是它 ⇒ `pip install --force-reinstall --no-deps numpy==<同版本>` 换自带 OpenBLAS 的 pip wheel（2026-11-11 data-mining 环境实测）
 - **nbconvert 执行报 ./data/xxx.csv FileNotFoundError** ⇒ ExecutePreprocessor 的 cwd=notebook 所在目录 ⇒ 先把 draft.ipynb 移进课程 output_dir 再 run，别在技能根目录跑
 - **连续画图格后一张图继承前一张的刻度标签（hist 的 x 轴变成类型名）** ⇒ pandas .plot 复用当前 axes ⇒ 每个画图格 display 后加 `plt.close()`（2026-11-11 协同过滤报告实测）
+- **upload 报“该作业不支持在线文件上传”** ⇒ 作业 `submission_types` 是 `external_tool` / `online_text_entry` ⇒ 不要走 upload；换文件上传型作业 URL，或到 LMS 手动提交
+- **upload 报“已有提交…加 --force”** ⇒ 防覆盖闸门 ⇒ 把旧提交时间/attempt/附件给用户看，确认重交后再加 `--force`；不要为了跳过提示去改代码
+- **upload 报“文件预检没有 upload_url”或“拿不到 Canvas file id”** ⇒ `/files/pending` 返回结构或存储回调变了 ⇒ 先不要重试提交；工具会按最近同名同大小文件兜底，仍失败就到 LMS 文件列表查 id，用 `--file-id <id>` 直接提交已上传文件；抓一次预检响应再更新 `_upload_one`
+- **upload 报“提交请求已发出，但回读未确认成功”** ⇒ 表单可能已提交、只是异步未落库 ⇒ 先到 LMS 作业页人工确认，不要直接重试，避免重复 attempt
+- **upload 跑完只打印计划、没提交** ⇒ 默认 dry-run ⇒ 用户二次确认后加 `--yes`；已有提交还要 `--force`
+- **上传计划里 ipynb 被跳过** ⇒ 作业 `allowed_extensions` 只允许 pdf ⇒ 正常，按计划只传 PDF；要传 ipynb 得换作业或问老师
+- **上传目标不是想要的单元** ⇒ 目标只由 URL 的 `/courses/<id>/assignments/<id>` 决定，`--course` 只是档案条目 ⇒ 核对 dry-run 打印的 URL 与作业标题

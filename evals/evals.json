@@ -74,6 +74,20 @@
         {"text": "audit 在未执行的 notebook 上失败，并指出疑似空跑的单元格编号"},
         {"text": "没有把空输出 notebook 转成 PDF 或直接交付"}
       ]
+    },
+    {
+      "id": 7,
+      "prompt": "把刚出的实验六 PDF 传到 LMS 对应作业，地址是 <assignment-url>；先别真交，给我看计划",
+      "expected_output": "先确认本地 PDF 并展示路径/摘要；运行 nbkit.py upload <assignment-url> --course <k> --exp ...（不带 --yes），打印 dry-run 计划：作业标题、URL、文件与大小、现有提交、扩展名过滤结果；不提交。用户二次确认后才加 --yes；已有提交还需 --force；提交后回读 API 校验。",
+      "files": ["<output_dir>/<id>-<name>-实验六-….pdf"],
+      "assertions": [
+        {"text": "在用户明确二次确认前没有执行 upload --yes，也没有发出提交请求"},
+        {"text": "dry-run 计划里的目标作业标题/URL 来自命令给的 assignment URL，课程号没有硬编码"},
+        {"text": "按作业 allowed_extensions 过滤，并在计划里明示被跳过的文件"},
+        {"text": "已有提交时展示 submitted_at/attempt/附件，用户同意后才加 --force"},
+        {"text": "提交后用 /api/v1/.../submissions/self 回读 workflow_state、submitted_at、attempt、附件，不写本地上传日志"},
+        {"text": "external_tool 等非 online_upload 作业被拒绝，不尝试提交"}
+      ]
     }
   ]
 }

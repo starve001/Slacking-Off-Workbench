@@ -21,6 +21,7 @@
   python nbkit.py audit draft.ipynb
   python nbkit.py deliver draft.ipynb "实验四-逻辑回归" --course ml-lab
   python nbkit.py pdf "20240001-Zhang San-实验四-逻辑回归.ipynb" --course ml-lab
+  python nbkit.py upload http://lms/courses/207/assignments/2311 --course ml-lab --exp "实验四-逻辑回归"  # 默认 dry-run
 
   # B) Python API（在构建脚本里）
   import nbkit
@@ -178,6 +179,7 @@ def resolve(course: str | None = None, prof: dict | None = None) -> dict:
         "browser": c.get("browser") or _dig(prof, "tools.print_pdf.path"),
         "note": c.get("note"),
         "cover_course_name": _dig(c, "cover.course_name") or c.get("label") or key,
+        "upload_files": _dig(c, "upload.files"),
         "lms": {
             "base": lms.get("base") or DEFAULT_LMS_BASE,
             "username": lms.get("username"),
@@ -244,6 +246,7 @@ def preflight(course: str | None = None, prof: dict | None = None) -> str:
         f"封面课程 {v['cover_course_name']}",
         f"PDF 引擎 {v['browser'] or '（档案未记录，打印时自动探测 Chrome/Edge）'}",
         f"水印     {wm['mode']}" + (f" 文字={wm['text']}" if wm["text"] else "（文字默认学号 姓名）"),
+        f"上传偏好 {v['upload_files'] or '未设置（第一次 upload 时问）'}",
     ]
     print("\n".join(report))
     return "\n".join(report)
@@ -437,7 +440,7 @@ def ensure_kernel(python: str, base_name: str = "python3") -> tuple[str, str]:
 def doctor() -> str:
     """一次性报出环境是否够跑：依赖、中文字体、浏览器、档案状态。"""
     lines = [f"python     {sys.executable}  ({sys.version.split()[0]})", f"platform   {sys.platform}"]
-    for mod in ("nbformat", "nbconvert", "jupyter_client", "matplotlib"):
+    for mod in ("nbformat", "nbconvert", "jupyter_client", "matplotlib", "requests"):
         try:
             __import__(mod)
             lines.append(f"依赖       OK  {mod}")
@@ -831,6 +834,287 @@ def crawl(args: list[str], course: str | None = None, out_dir: str | None = None
     return [os.path.join(out, f) for f in new]
 
 
+# --------------------------------------------------------------------------- 上传 LMS
+
+def _require_lms_credentials(v: dict, purpose: str) -> None:
+    lms = v["lms"]
+    missing = [label for ok, label in (
+        (lms["username"], "LMS 登录账号"),
+        (lms["password"], "LMS 登录密码"),
+    ) if not ok]
+    if not missing:
+        return
+    key = v["course"]
+    lines = [f"要{purpose}但档案缺字段，逐项问用户："]
+    for i, label in enumerate(missing, 1):
+        field = "username" if "账号" in label else "password"
+        lines.append(f"  {i}. {label}  [字段 courses.{key}.lms.{field}]")
+    lines.append(
+        f"问到后落盘：python nbkit.py set courses.{key}.lms.username=...  "
+        f"courses.{key}.lms.password=..."
+    )
+    raise ProfileError("\n".join(lines))
+
+
+def upload_preference(v: dict, override: str | None = None) -> tuple[str, str]:
+    """返回 (本次文件偏好, 来源)。缺档案或 ask 模式都抛题面，不替用户猜。"""
+    mode = (override or v.get("upload_files") or "").strip().lower()
+    source = "本次 --files" if override else f"档案 courses.{v['course']}.upload.files"
+    if mode in ("pdf", "both"):
+        return mode, source
+    key = v["course"]
+    if mode == "ask":
+        raise ProfileError(
+            f"档案 courses.{key}.upload.files = ask：这次上传前先问用户传什么。\n"
+            f"  1. 只传 PDF（推荐）\n"
+            f"  2. PDF + ipynb 都传\n"
+            f"问完用 --files pdf|both 传本次选择；想改成固定偏好：\n"
+            f"  python nbkit.py set courses.{key}.upload.files=pdf|both"
+        )
+    if mode:
+        raise ProfileError(
+            f"courses.{key}.upload.files 的值 '{mode}' 无效，只接受 pdf / both / ask。"
+        )
+    raise ProfileError(
+        f"第一次上传，档案还没记录 courses.{key}.upload.files。问用户三选一：\n"
+        f"  1. 默认只传 PDF（推荐） -> python nbkit.py set courses.{key}.upload.files=pdf\n"
+        f"  2. 都传（PDF + ipynb） -> python nbkit.py set courses.{key}.upload.files=both\n"
+        f"  3. 每次询问 -> python nbkit.py set courses.{key}.upload.files=ask\n"
+        f"本次也可直接用 --files pdf|both 临时指定。"
+    )
+
+
+def _resolve_upload_paths(v: dict, exp: str | None, mode: str,
+                          explicit: list[str] | None) -> list[str]:
+    """显式 --file 优先；否则按 deliver_pattern + 实验名找 output_dir 里的交付物。"""
+    if explicit:
+        paths: list[str] = []
+        for p in explicit:
+            full = os.path.normpath(os.path.abspath(os.path.expanduser(p)))
+            if full not in paths:
+                paths.append(full)
+    else:
+        if not exp:
+            raise RuntimeError(
+                "没有文件可传：给 --exp 实验名（按档案 deliver_pattern 找交付物），"
+                "或用 --file 显式指定文件。"
+            )
+        stem = _safe(v["pattern"].format(
+            id=v["student_id"], name=v["student_name"], exp=exp))
+        pdf = os.path.normpath(os.path.join(v["output_dir"], stem + ".pdf"))
+        ipynb = os.path.normpath(os.path.join(v["output_dir"], stem + ".ipynb"))
+        paths = [pdf] if mode == "pdf" else [pdf, ipynb]
+
+    missing = [p for p in paths if not os.path.isfile(p)]
+    if missing:
+        raise RuntimeError(
+            "找不到要上传的文件：\n  " + "\n  ".join(missing)
+            + "\n先跑 pdf/deliver 生成交付物，或用 --file 指定实际路径。"
+        )
+    return paths
+
+
+def _filter_upload_paths(paths: list[str], allowed: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
+    """按作业允许扩展名过滤；返回 (要传的, [(被跳过的, 原因)])。"""
+    allowed_set = {str(x).lower().lstrip(".") for x in (allowed or []) if str(x).strip()}
+    if not allowed_set:
+        return paths, []
+    keep: list[str] = []
+    skipped: list[tuple[str, str]] = []
+    for path in paths:
+        ext = os.path.splitext(path)[1].lower().lstrip(".")
+        if ext and ext in allowed_set:
+            keep.append(path)
+        else:
+            skipped.append((path, f"作业只允许：{', '.join(sorted(allowed_set))}"))
+    return keep, skipped
+
+
+def _human_size(n: int) -> str:
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} KB"
+    return f"{n / 1024 / 1024:.2f} MB"
+
+
+def _open_local(path: str) -> None:
+    """用系统默认程序打开供人工检查；打不开只提示，不阻塞流程。"""
+    try:
+        if os.name == "nt":
+            os.startfile(path)  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path])
+        print(f"opened -> {path}")
+    except Exception as e:
+        print(f"提示：自动打开失败（{e}）；请手动打开 {path}")
+
+
+def _fmt_submission(state) -> str:
+    if not state.has_submission:
+        return "未提交"
+    text = f"{state.workflow_state} @ {state.submitted_at or '时间未知'}"
+    if state.attempt is not None:
+        text += f"（attempt {state.attempt}）"
+    return text
+
+
+def _print_upload_plan(v: dict, state, keep: list[str], skipped: list[tuple[str, str]],
+                       mode: str, mode_source: str, yes: bool, force: bool) -> None:
+    print("上传计划" + ("（DRY RUN，不会上传/提交）" if not yes else "（--yes 已给，将提交）"))
+    print(f"档案     {v['course']} / {v['course_label']}")
+    print(f"LMS      {v['lms']['base']}")
+    print(f"目标     {state.url}")
+    print(f"作业     {state.title}  [course {state.course_id} / assignment {state.assignment_id}]")
+    types = ", ".join(state.submission_types) or "未知"
+    exts = ", ".join(state.allowed_extensions) or "不限"
+    print(f"类型     {types}；允许扩展名：{exts}")
+    if state.due_at or state.lock_at or state.unlock_at:
+        print(f"时间     截止 {state.due_at or '无'}；锁定 {state.lock_at or '无'}；"
+              f"解锁 {state.unlock_at or '无'}")
+    print(f"现有提交 {_fmt_submission(state)}")
+    for a in state.attachments:
+        name = a.get("filename") or a.get("display_name") or "（未命名附件）"
+        size = a.get("size")
+        suffix = f"（{_human_size(int(size))}）" if isinstance(size, int) else ""
+        print(f"           - {name}{suffix}")
+    print(f"文件偏好 {mode}（{mode_source}）")
+    for path in keep:
+        print(f"  [上传] {path}  {_human_size(os.path.getsize(path))}")
+    for path, why in skipped:
+        print(f"  [跳过] {path}  {why}")
+    if state.has_submission and not force:
+        print("注意     已有提交；未加 --force，--yes 也不会提交。")
+    elif state.has_submission and force:
+        print("注意     已有提交；--force 已给，确认后将重新提交（新 attempt）。")
+    if skipped:
+        print("注意     被跳过的文件不会上传；确认计划后再执行。")
+
+
+def _print_file_id_plan(v: dict, state, file_ids: list[int],
+                        yes: bool, force: bool) -> None:
+    print("上传计划" + ("（DRY RUN，不会提交）" if not yes else "（--yes 已给，将提交）"))
+    print(f"档案     {v['course']} / {v['course_label']}")
+    print(f"LMS      {v['lms']['base']}")
+    print(f"目标     {state.url}")
+    print(f"作业     {state.title}  [course {state.course_id} / assignment {state.assignment_id}]")
+    types = ", ".join(state.submission_types) or "未知"
+    exts = ", ".join(state.allowed_extensions) or "不限"
+    print(f"类型     {types}；允许扩展名：{exts}")
+    print(f"现有提交 {_fmt_submission(state)}")
+    for a in state.attachments:
+        name = a.get("filename") or a.get("display_name") or "（未命名附件）"
+        size = a.get("size")
+        suffix = f"（{_human_size(int(size))}）" if isinstance(size, int) else ""
+        print(f"           - {name}{suffix}")
+    print("文件      已上传到 Canvas 的 file id：" + ", ".join(str(i) for i in file_ids))
+    if state.has_submission and not force:
+        print("注意     已有提交；未加 --force，--yes 也不会提交。")
+    elif state.has_submission and force:
+        print("注意     已有提交；--force 已给，确认后将重新提交（新 attempt）。")
+
+
+def _print_upload_result(state, result: dict, expected_count: int) -> None:
+    print("提交成功")
+    print(f"  作业     {state.title}")
+    print(f"  状态     {result.get('workflow_state')}；时间 {result.get('submitted_at')}；"
+          f"attempt {result.get('attempt')}")
+    attachments = result.get("attachments") or []
+    for a in attachments:
+        name = a.get("filename") or a.get("display_name") or "（未命名附件）"
+        size = a.get("size")
+        suffix = f"（{_human_size(int(size))}）" if isinstance(size, int) else ""
+        print(f"  - {name}{suffix}")
+    if len(attachments) < expected_count:
+        print(f"  注意     回读附件数 {len(attachments)} 少于提交数 {expected_count}，"
+              "请到 LMS 作业页确认。")
+
+
+def upload(url: str, course: str | None = None, exp: str | None = None,
+           files_mode: str | None = None, file_paths: list[str] | None = None,
+           file_ids: list[int] | None = None, open_pdf: bool = False,
+           yes: bool = False, force: bool = False,
+           comment: str | None = None) -> dict | None:
+    """把交付物上传到 LMS 作业：默认 dry-run，--yes 才真正提交。
+
+    目标由 URL 决定；--course 只决定档案条目、输出目录与凭据。已有提交必须 --force。
+    --file-id 用于恢复：文件已经在 Canvas 上，只差提交。
+    """
+    v = resolve(course)
+    _require_lms_credentials(v, "上传作业")
+    if file_ids and file_paths:
+        raise RuntimeError("--file 和 --file-id 不要同时给：要么上传本地文件，要么提交已上传的 id。")
+
+    if file_ids:
+        mode, mode_source = "file-id", "本次 --file-id"
+        paths: list[str] = []
+    else:
+        mode, mode_source = upload_preference(v, files_mode)
+        paths = _resolve_upload_paths(v, exp, mode, file_paths)
+
+    if open_pdf:
+        for path in paths:
+            if path.lower().endswith(".pdf"):
+                _open_local(path)
+
+    if SCRIPTS_DIR not in sys.path:
+        sys.path.insert(0, SCRIPTS_DIR)
+    try:
+        import upload_lms as ul
+    except ImportError as e:
+        raise RuntimeError(
+            "上传功能需要 requests：python -m pip install -r requirements.txt"
+        ) from e
+
+    state, session = ul.inspect_assignment(
+        url, v["lms"]["base"], v["lms"]["username"], v["lms"]["password"])
+    if not state.accepts_upload:
+        types = ", ".join(state.submission_types) or "未知"
+        raise RuntimeError(
+            f"该作业不支持在线文件上传（submission_types={types}）。\n"
+            "external_tool / online_text_entry 这类作业不要走 upload。"
+        )
+
+    if file_ids:
+        _print_file_id_plan(v, state, file_ids, yes, force)
+        if not yes:
+            print("DRY RUN：未提交。人工确认后加 --yes 执行；已有提交还需 --force。")
+            return None
+        if state.has_submission and not force:
+            raise RuntimeError(
+                "该作业已有提交；确认要重新提交后加 --force（建议同时看一眼上面的旧提交信息）。"
+            )
+        result = ul.submit_uploaded_files(
+            session, state, file_ids, comment=comment or "",
+            allow_resubmit=bool(state.has_submission and force))
+        _print_upload_result(state, result, len(file_ids))
+        return result
+
+    keep, skipped = _filter_upload_paths(paths, state.allowed_extensions)
+    if not keep:
+        why = "\n".join(f"  {p}  ({reason})" for p, reason in skipped)
+        raise RuntimeError(
+            "要上传的文件都不在作业允许的扩展名内，已中止。\n" + why
+        )
+
+    _print_upload_plan(v, state, keep, skipped, mode, mode_source, yes, force)
+    if not yes:
+        print("DRY RUN：未上传、未提交。人工确认后加 --yes 执行；已有提交还需 --force。")
+        return None
+    if state.has_submission and not force:
+        raise RuntimeError(
+            "该作业已有提交；确认要重新提交后加 --force（建议同时看一眼上面的旧提交信息）。"
+        )
+
+    result = ul.submit_assignment(
+        session, state, keep, comment=comment or "",
+        allow_resubmit=bool(state.has_submission and force))
+    _print_upload_result(state, result, len(keep))
+    return result
+
+
 # --------------------------------------------------------------------------- 打包分享
 
 PACK_SKIP_DIRS = {"__pycache__", ".git", "output"}  # output/ 是个人交付成果，不进分享包
@@ -965,6 +1249,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--course")
     p.add_argument("--out", help="md 落哪个目录（默认 输出目录/courseware）")
 
+    p = sub.add_parser("upload", help="把交付物上传到 LMS 作业（默认 dry-run，--yes 才提交）")
+    p.add_argument("url", help="LMS assignment URL，如 http://.../courses/207/assignments/2311")
+    p.add_argument("--course", help="档案条目（决定输出目录/凭据/文件偏好，不决定上传目标）")
+    p.add_argument("--exp", help="实验名；按 deliver_pattern 找 output_dir 下的 .pdf/.ipynb")
+    p.add_argument("--files", dest="files_mode", choices=["pdf", "both"],
+                   help="本次文件偏好，覆盖档案；档案没记录时也可临时指定")
+    p.add_argument("--file", dest="file_paths", action="append", default=[],
+                   help="显式指定要上传的文件，可重复；给了就不再按 --exp 推断")
+    p.add_argument("--file-id", dest="file_ids", action="append", type=int, default=[],
+                   help="已上传到 Canvas 的 file id，可重复；用于只差提交的恢复场景")
+    p.add_argument("--open", dest="open_pdf", action="store_true",
+                   help="用系统默认程序打开待传 PDF 供人工检查")
+    p.add_argument("--yes", action="store_true", help="真正执行上传与提交；默认只 dry-run")
+    p.add_argument("--force", action="store_true", help="已有提交时允许重新提交")
+    p.add_argument("--comment", help="提交备注，默认空")
+
     p = sub.add_parser("pack", help="打成纯净分享 zip（排除 profile.json / 缓存），发给别人用")
     p.add_argument("--out", help="zip 输出路径，默认技能目录旁 jupyter-lab-report-share.zip")
 
@@ -1060,6 +1360,11 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 args = [a.target] + a.nums
             crawl(args, course=a.course, out_dir=a.out)
+        elif a.cmd == "upload":
+            upload(a.url, course=a.course, exp=a.exp, files_mode=a.files_mode,
+                   file_paths=a.file_paths, file_ids=a.file_ids,
+                   open_pdf=a.open_pdf, yes=a.yes, force=a.force,
+                   comment=a.comment)
         elif a.cmd == "pack":
             pack(a.out)
     except ProfileError as e:

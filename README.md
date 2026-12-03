@@ -36,13 +36,15 @@ node --test         # 121 项回归测试（零依赖）
 ## jupyter-lab-report
 
 用于处理繁琐的实验报告的一个工作流 — 把课程实验课件（PDF / 截图 / md 讲义 + 数据集，或从 LMS 爬取）复刻成
-**自己真跑过的 `.ipynb`**，并导出**中文不乱码、带学校封面表头的 A4 PDF**，交付文件名按档案里的规则自动署名。
+**自己真跑过的 `.ipynb`**，并导出**中文不乱码、带学校封面表头的 A4 PDF**，交付文件名按档案里的规则自动署名；
+需要时再把交付物**上传到 LMS 对应作业单元**（默认 dry-run、二次确认、提交后回读校验）。
 
 脚本是纯 CLI + 纯 Python，不依赖任何特定 agent；`nbkit.py pack` 一键打成纯净分享包（自动排除档案、个人成果与缓存）。
 
 Turn course lab handouts (PDF / screenshots / markdown, or crawled LMS pages, plus datasets) into
 **your own executed Jupyter notebook** and a **Chinese-safe A4 PDF with the school cover page**,
-with a fixed naming convention for submission.
+with a fixed naming convention for submission — and optionally upload the deliverables to the
+corresponding LMS assignment after explicit confirmation.
 
 The workflow is machine-independent. Everything that *is* machine-specific — who is submitting,
 where the courseware lives, where deliverables go, which Python interpreter runs the notebook,
@@ -110,9 +112,17 @@ python scripts/nbkit.py audit draft.ipynb                    # 逐格输出；�
 python scripts/nbkit.py trim  draft.ipynb                    # 过长输出截断，防 PDF 翻页爆炸
 python scripts/nbkit.py deliver draft.ipynb "实验四-逻辑回归" --course "大数据实验"
 python scripts/nbkit.py pdf  "20240001-Zhang San-实验四-逻辑回归.ipynb" --course "大数据实验"
+python scripts/nbkit.py upload "http://lms/courses/207/assignments/2311" \
+    --course "大数据实验" --exp "实验四-逻辑回归"              # 默认 dry-run，只出计划
+python scripts/nbkit.py upload "http://lms/courses/207/assignments/2311" \
+    --course "大数据实验" --exp "实验四-逻辑回归" --yes      # 二次确认后才真正提交
 python scripts/nbkit.py clean cells.json
 python scripts/nbkit.py pack                                 # 打成纯净分享 zip（排除档案/成果/缓存）
 ```
+
+`upload` 默认永远是 dry-run：打印作业标题、URL、待传文件、现有提交和按扩展名过滤后的
+“上传/跳过”清单；只有 `--yes` 才提交，已有提交还需 `--force`。目标课程/作业只从 URL 解析，
+不硬编码课程号。如果文件已经传到 Canvas、只差提交，可用 `--file-id <id>` 恢复，避免重复上传。
 
 `cells.json` is a flat cell list, which keeps the model out of ipynb JSON entirely:
 
@@ -132,6 +142,9 @@ python scripts/nbkit.py pack                                 # 打成纯净分�
 **每次实验（四问，都不写档案）：** 实验名字（留空自动取课件页标题）、本次作业的特殊要求（可写"没有"，
 如"变量名加姓名全拼"）、爬取地址（可写"没有"）、数据地址（可写"没有"）。日期自动用今天填封面
 "完成时间"、课件 md 自动落 `输出目录/courseware/`——这些都不问。
+
+**第一次上传前（每门课问一次，写进档案）：** 只传 PDF / PDF + ipynb 都传 / 每次询问
+→ `courses.<k>.upload.files = pdf | both | ask`。`ask` 模式每次上传前再问一次传什么。
 
 ### The profile
 
@@ -153,6 +166,7 @@ excludes the profile and caches automatically. Every command prints the resolved
 | `courses.<k>.output_dir` | where ipynb / pdf / `data/` are written; `courseware/` is created under it | yes (first run) |
 | `courses.<k>.python` | interpreter that must run the notebook | yes (first run) |
 | `courses.<k>.lms.base / username / password` | LMS crawler target and login (plaintext, local only) | yes (first run) |
+| `courses.<k>.upload.files` | `pdf` / `both` / `ask`: what to upload to the LMS assignment | yes (first upload) |
 | `courses.<k>.cover.course_name` | cover 课程名称 (falls back to `label`) | no |
 | `courses.<k>.kernel`, `display_name` | kernelspec written into the notebook | no (default) |
 | `tools.print_pdf.path` | Chrome/Edge binary for headless printing | no (auto-detected) |
@@ -192,6 +206,8 @@ profile.example.json        template; copy to profile.json (same folder)
 assets/表头.docx             cover master (school logo + fixed fields)
 scripts/nbkit.py            CLI + Python API, no personal data, no absolute paths
 scripts/crawl_lms.py        LMS crawler (single URL or --batch, login via env)
+scripts/upload_lms.py       LMS upload client (inspect / preflight / submit / verify)
+tests/test_upload_lms.py    offline unit tests for parsing, filtering and submit gates
 references/
   ask-user-checklist.md     exact questions, in order, plus what not to ask
   troubleshooting.md        known errors: symptom → cause → fix (check first, append new ones)

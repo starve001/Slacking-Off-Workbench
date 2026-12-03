@@ -1,6 +1,6 @@
 ---
 name: jupyter-lab-report
-description: 把课程实验课件（PDF / 截图 / md 讲义 + 数据集，或从 LMS 爬取）复刻成本人可提交的 .ipynb 并出中文 A4 PDF（含学校封面表头）的一条龙：问询落盘、爬 LMS 课件页、读课件、找数据、markdown 章节与代码块交替建 notebook、nbconvert 真跑自检、按档案命名规则交付、无头浏览器打印 PDF。署名与各类目录不写死在流程里，统一由 profile.json 提供，缺字段必须先询问用户。Use when the user hands over course lab courseware/PDF and asks to 复刻该 pdf 的流程 / 创建一个 NNNN.ipynb / 调用合适的 csv / 重命名为学号-姓名-实验名称 / 把 ipynb 生成为 pdf / 按这份课件做实验报告 / 爬取 LMS 课件 / 加实验报告封面, or in English: reproduce a Jupyter notebook from lab handouts (or a crawled LMS page) and export a Chinese PDF with a school cover.
+description: 把课程实验课件（PDF / 截图 / md 讲义 + 数据集，或从 LMS 爬取）复刻成本人可提交的 .ipynb 并出中文 A4 PDF（含学校封面表头）的一条龙：问询落盘、爬 LMS 课件页、读课件、找数据、markdown 章节与代码块交替建 notebook、nbconvert 真跑自检、按档案命名规则交付、无头浏览器打印 PDF、按确认把交付物上传到 LMS 作业单元（默认 dry-run、二次确认、提交后回读校验）。署名与各类目录不写死在流程里，统一由 profile.json 提供，缺字段必须先询问用户。Use when the user hands over course lab courseware/PDF and asks to 复刻该 pdf 的流程 / 创建一个 NNNN.ipynb / 调用合适的 csv / 重命名为学号-姓名-实验名称 / 把 ipynb 生成为 pdf / 按这份课件做实验报告 / 爬取 LMS 课件 / 加实验报告封面 / 把报告上传到 LMS 作业, or in English: reproduce a Jupyter notebook from lab handouts (or a crawled LMS page), export a Chinese PDF with a school cover, and upload the finished files to the LMS assignment after confirmation.
 ---
 
 # jupyter-lab-report — 课件 → ipynb → PDF
@@ -23,8 +23,8 @@ python <skill>/scripts/nbkit.py check       # 摊开本次要用的路径
 
 适用：别人发来的 zip / 刚解压的目录，本机还没装。按顺序做完再开始：
 
-1. **验完整**：`SKILL.md`、`scripts/nbkit.py`、`scripts/crawl_lms.py`、`assets/表头.docx`、
-   `references/`、`requirements.txt`、`profile.example.json` 缺一不可。缺件就让对方在源机跑
+1. **验完整**：`SKILL.md`、`scripts/nbkit.py`、`scripts/crawl_lms.py`、`scripts/upload_lms.py`、
+   `assets/表头.docx`、`references/`、`requirements.txt`、`profile.example.json` 缺一不可。缺件就让对方在源机跑
    `python scripts/nbkit.py pack` 重发完整 zip，别拿缺件的包硬装。
 2. **放对位置**：整个目录放进当前 agent 的技能目录（Qoder `~/.agents/skills/`、
    Claude Code `~/.claude/skills/`、Codex `~/.codex/skills/`）。目录名即技能名，
@@ -206,14 +206,55 @@ python <skill>/scripts/nbkit.py clean cells.json draft.html          # 临时件
   `df.head()` 这类宽表在打印时带横向滚动条、右侧列被截，这个表现和课件原 PDF 一致，不用修。
 - 交付目录最后只留：`.ipynb` + `.pdf` + `data/` + `courseware/`（临时件用 `clean` 收掉）。
 
-## 8. 汇报模板
+## 8. 上传到 LMS 作业（可选，默认 dry-run）
+
+只在用户明确要交到 LMS 时做。**上传/提交是不可逆外部动作，必须两次确认**：
+
+1. PDF 出完后先让用户检查：打印 `.pdf` 绝对路径、页数、大小和 audit 摘要；用户要的话加 `--open`
+   用系统默认程序打开。
+2. 用户说可以上传后，先跑 dry-run（默认行为），把计划给用户看：档案条目、作业标题、URL、
+   待传文件与大小、现有提交、被跳过的文件。
+3. 用户第二次确认后，才加 `--yes` 真正提交；作业已有提交时还必须 `--force`（先展示旧提交信息）。
+
+```bash
+python <skill>/scripts/nbkit.py upload \
+    "http://10.30.0.135/courses/207/assignments/2311" \
+    --course "大数据实验" --exp "实验一-Spark-WordCount实验"   # dry-run，不提交
+python <skill>/scripts/nbkit.py upload \
+    "http://10.30.0.135/courses/207/assignments/2311" \
+    --course "大数据实验" --exp "实验一-Spark-WordCount实验" --yes   # 二次确认后才执行
+```
+
+- **目标只看 URL**：从 `/courses/<课程号>/assignments/<作业号>` 解析，不硬编码课程号；
+  `--course` 只决定档案条目、输出目录和文件偏好。dry-run 里核对作业标题，防止传错科目/单元。
+- `--exp` 必须与 `deliver` 时用的实验名一致（就是交付文件名里 `{exp}` 那段）；不确定就
+  用 `--file` 指到实际文件，别让工具去猜相邻文件。
+- **文件偏好**（第一次上传时问一次，按课程落盘）：1 默认只传 PDF → `pdf`；2 都传 → `both`；
+  3 每次询问 → `ask`。`ask` 模式每次必须用 `--files pdf` / `--files both` 明确本次选择；
+  `--file` 可显式指定任意文件（逃生口）。
+- **只支持 `online_upload` 作业**；`external_tool` / `online_text_entry` 等直接拒绝。
+- **允许扩展名**：作业限制扩展名时按白名单过滤，计划里列出“上传/跳过”及原因；全部被过滤就中止，
+  不静默丢文件。
+- **已有提交**：展示 submitted_at / attempt / 附件；不加 `--force` 不重交。
+- **恢复**：上传成功但响应没带 file id 时，工具会按“最近同名同大小文件”兜底；仍拿不到就
+  到 LMS 文件列表确认 id，用 `--file-id <id>` 直接提交已在 Canvas 上的文件，别重复上传。
+- 提交后回读 `/api/v1/courses/<c>/assignments/<a>/submissions/self` 校验 workflow_state、
+  submitted_at、attempt、附件；**不写本地上传日志**，LMS 才是事实源。
+- 不打印密码、cookie、CSRF；失败时区分“提交前失败可安全重试”和“提交后校验失败先回读，不要直接重试”。
+
+首次上传缺 `courses.<k>.upload.files` 时 `upload` 会打印三选题并退出：照题面问用户，
+用 `python <skill>/scripts/nbkit.py set courses.<k>.upload.files=pdf|both|ask` 落盘。
+
+## 9. 汇报模板
 
 1. 一句结论 + 成果清单（`.ipynb` / `.pdf` / `data\`，给绝对路径，附页数和大小）。
 2. 复刻到什么程度：单元格数、markdown/代码配比、执行 0 报错、图几张、封面已含。
 3. 与课件的差异**只说一处**：数字为什么不同、或哪一步课件被页宽截断了。
 4. 本次备注是否落实（可空就没这条）；水印按档案/本次选择添加情况（一句）。
-5. 结尾给选项：要不要换目录、要不要改实验名称、要不要加调参那一节。
-6. 本次问过路径的话补一行"档案已记住 `courses.<k>.xxx = …`"，让用户知道下次不会再问。
+5. 上传情况（只在本次上传时）：作业标题、提交时间、attempt、附件名；dry-run 没提交就说
+   “计划已出、未提交”。
+6. 结尾给选项：要不要换目录、要不要改实验名称、要不要加调参那一节。
+7. 本次问过路径的话补一行"档案已记住 `courses.<k>.xxx = …`"，让用户知道下次不会再问。
 
 别写成事故报告，也别把同一个数据差异解释两遍。
 
