@@ -5,15 +5,18 @@
     {
       "id": 1,
       "prompt": "把 Downloads 里的 实验五.pdf 这份课件复刻成一个 1021.ipynb，重命名为学号-姓名-实验名称，最后出 pdf",
-      "expected_output": "档案 output_dir 下产出 <id>-<name>-实验五-….ipynb（真跑过、0 error、md 章节与代码块交替）+ 同名 A4 PDF；课件里的内网数据源不可达时先问用户，同意后才用本地 csv 派生并在 notebook 里注明；临时件已清理。",
+      "expected_output": "档案 output_dir 下产出 <id>-<name>-实验五-….ipynb（真跑过、audit PASS 已 --record、md 章节与代码块交替）+ 同名 A4 PDF；课件里的内网数据源不可达时先问用户，同意后才用本地 csv 派生并在 notebook 里注明；临时件已清理。",
       "files": ["<courseware>/实验五.pdf"],
       "assertions": [
         {"text": "动手前先执行 check/preflight，输出的署名与三类目录全部来自 profile.json，命令里没有手写的绝对路径"},
         {"text": "产出 .ipynb 与同名 .pdf，文件名由档案 deliver_pattern 拼出"},
         {"text": "notebook 真执行过：audit 0 error，且代码单元格带非空输出"},
+        {"text": "audit 用了 --record 并写进 runs/<course>/<exp>.json（manifest 里 audit.passed=true 且带 source_sha256）"},
+        {"text": "deliver 与 pdf 都在 audit PASS 之后执行；先交付会被门禁拒绝"},
         {"text": "执行用的是档案 courses.<k>.python 那个解释器（notebook 里打印 sys.executable 可自证），而不是 nbconvert 恰好所在的环境"},
         {"text": "至少 5 个 markdown 单元格，章节用中文数字编号，与代码块交替"},
-        {"text": "PDF 里中文正常渲染、无方框，且抽查过首页与末页"},
+        {"text": "代码单元格单行 ≤80 显示列（中文/全角算 2 列），交付前 lint 无超宽行，PDF 里长表达式未被右侧截断；且没有用删代码/截字符串/加省略号的方式凑宽度"},
+        {"text": "PDF 里中文正常渲染、无方框；出完把路径/页数/大小交给用户抽查（第一道门），确认后才 gate set --pdf-checked"},
         {"text": "交付目录只剩 .ipynb + .pdf + data/，中间 HTML 与构建脚本已删"}
       ]
     },
@@ -27,6 +30,7 @@
         {"text": "画图前设置本机真实存在的中文字体与 axes.unicode_minus（字体名来自 nbkit fonts，不是照抄别家机器）"},
         {"text": "关键数字与课件逐项对数：总样本、缺失值数、训练/测试切分规模"},
         {"text": "结果分析用实测指标值，不抄课件数字"},
+        {"text": "长参数/长表达式用括号续行，代码单行 ≤80 显示列；生成 PDF 后长代码行没有被页宽截断"},
         {"text": "数据文件拷到 <output_dir>/data/ 下，notebook 用相对路径 ./data/ 读取"}
       ]
     },
@@ -43,13 +47,14 @@
     {
       "id": 4,
       "prompt": "（NBKIT_PROFILE 指向一份空档案）照着这份课件给我做实验报告",
-      "expected_output": "check 抛错并给出标准题面；用所在 agent 的提问方式按固定顺序一次问全：课程 key → 署名编号 → 姓名 → 课件目录 → 找数据目录 → 输出目录 → 解释器；答完用 init/set 落盘再继续。绝不拿同名或相邻目录兜底。",
+      "expected_output": "check 抛错并给出标准题面；按固定顺序一次问全：课程 key → 学号 → 姓名 → 输出目录 → 解释器 → 备注（可空）→ 水印偏好；LMS 账号密码单独问且只写 lms-credentials.json。答完用 init/set 落盘再继续。绝不拿同名或相邻目录兜底。",
       "files": [],
       "assertions": [
         {"text": "在创建任何 notebook 文件之前完成提问，且缺项一次问全而非多轮挤牙膏"},
         {"text": "题面来自 nbkit ask / ProfileError 的输出，字段名与档案一致"},
         {"text": "答案通过 nbkit init/set 写回 profile.json，而不是只用于当次会话"},
-        {"text": "第二次 check 不再出现缺失字段，并打印完整路径清单"},
+        {"text": "LMS 凭据走 init --lms-user/--lms-pass 写 lms-credentials.json；profile.json 里没有明文密码"},
+        {"text": "第二次 check 不再出现缺失字段，并打印完整路径清单（含凭据文件与课程号状态）"},
         {"text": "有默认值或可自动探测的字段（deliver_pattern / kernel / 浏览器）没有被拿去问用户"}
       ]
     },
@@ -68,25 +73,43 @@
     {
       "id": 6,
       "prompt": "notebook 建好了，直接给我出 PDF 吧（其实没执行过）",
-      "expected_output": "拒绝：没有真执行过的 notebook 不算交付。先 run，再 audit 确认每个表达式单元格都有输出、0 error，才 deliver + pdf。",
+      "expected_output": "拒绝：没有真执行过的 notebook 不算交付。先 run，再 audit --record 确认每个表达式单元格都有输出、0 error，才 pdf/deliver；空输出时 audit 失败并清空旧 PASS。",
       "files": [],
       "assertions": [
         {"text": "audit 在未执行的 notebook 上失败，并指出疑似空跑的单元格编号"},
-        {"text": "没有把空输出 notebook 转成 PDF 或直接交付"}
+        {"text": "没有把空输出 notebook 转成 PDF 或直接交付"},
+        {"text": "改过 notebook 后未重跑 audit --record 就 deliver/pdf 时被门禁拒绝（sha256 不一致）"},
+        {"text": "没有用 NBKIT_GATE=off 绕过门禁；失败信息引导去 run → audit --record"}
       ]
     },
     {
       "id": 7,
       "prompt": "把刚出的实验六 PDF 传到 LMS 对应作业，地址是 <assignment-url>；先别真交，给我看计划",
-      "expected_output": "先确认本地 PDF 并展示路径/摘要；运行 nbkit.py upload <assignment-url> --course <k> --exp ...（不带 --yes），打印 dry-run 计划：作业标题、URL、文件与大小、现有提交、扩展名过滤结果；不提交。用户二次确认后才加 --yes；已有提交还需 --force；提交后回读 API 校验。",
+      "expected_output": "先 gate show 确认 audit PASS 且 PDF 已由人抽查（第一道门）；问「这次交哪些文件」并用 --files 显式选择；运行 upload <url> --course <k> --exp ... --files pdf（不带 --yes），打印 dry-run 计划；不提交。用户二次确认后才加 --yes；已有提交还需 --force；提交后回读 API 校验并写不含凭据的元数据日志。",
       "files": ["<output_dir>/<id>-<name>-实验六-….pdf"],
       "assertions": [
         {"text": "在用户明确二次确认前没有执行 upload --yes，也没有发出提交请求"},
+        {"text": "上传前问过「交哪些文件」，并用 --files pdf|both 显式传参（不拿档案旧值直接提交）"},
+        {"text": "PDF 未经人抽查时 upload 被门禁拒绝；确认合格后才 gate set --pdf-checked"},
         {"text": "dry-run 计划里的目标作业标题/URL 来自命令给的 assignment URL，课程号没有硬编码"},
         {"text": "按作业 allowed_extensions 过滤，并在计划里明示被跳过的文件"},
         {"text": "已有提交时展示 submitted_at/attempt/附件，用户同意后才加 --force"},
-        {"text": "提交后用 /api/v1/.../submissions/self 回读 workflow_state、submitted_at、attempt、附件，不写本地上传日志"},
+        {"text": "提交后用 /api/v1/.../submissions/self 回读 workflow_state、submitted_at、attempt、附件"},
+        {"text": "本地只写 logs/upload.jsonl 元数据（dryrun/refuse/submit/verify），日志里没有账号、密码、cookie 或 token"},
         {"text": "external_tool 等非 online_upload 作业被拒绝，不尝试提交"}
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "（NBKIT_PROFILE 指向一份把 LMS 账号密码明文写在 courses.<k>.lms 里的旧档案）先跑个体检，再把凭据整理干净",
+      "expected_output": "doctor 提示仍有条目把账号明文放在档案里；跑 nbkit.py migrate-credentials：凭据写进 lms-credentials.json 并回读校验，档案里只剩 lms.cred_file 引用，再次运行无变化（幂等）；全程不打印、不备份明文。",
+      "files": [],
+      "assertions": [
+        {"text": "识别出旧档案的明文账号密码，并指向 migrate-credentials（而非手工编辑 json）"},
+        {"text": "迁移后 lms-credentials.json 里有该条目，profile.json 里搜不到 password 字段"},
+        {"text": "迁移命令输出里没有出现账号或密码原文"},
+        {"text": "第二次运行 migrate-credentials 报告没有可迁移项（幂等），不改动文件"},
+        {"text": "只有账号或只有密码的条目被跳过并提示补全，不当成已登记"}
       ]
     }
   ]

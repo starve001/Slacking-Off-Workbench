@@ -3,6 +3,12 @@ profile.json
 profile.local.json
 profile.*.local.json
 
+# LMS 凭据文件：只存账号密码，档案只留引用
+lms-credentials.json
+
+# 运行态与审计（manifest / 上次问询）
+runs/
+
 # 个人成果 / 课件缓存 / 散落测试数据（含学号姓名，勿上传）
 output/
 data.txt
@@ -46,5 +52,6 @@ examples/out/
 # 编辑器 / 系统
 .vscode/
 .idea/
+.workbuddy/
 .DS_Store
 Thumbs.db

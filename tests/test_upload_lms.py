@@ -254,9 +254,21 @@ class UploadFlowTests(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.state = tempfile.TemporaryDirectory()
+        self._old_state = os.environ.get("NBKIT_STATE_DIR")
+        self._old_log = os.environ.get("NBKIT_LOG_DIR")
+        os.environ["NBKIT_STATE_DIR"] = self.state.name
+        os.environ["NBKIT_LOG_DIR"] = os.path.join(self.state.name, "logs")
         self.stem = "1-测试姓名-实验一"
         self.pdf = os.path.join(self.tmp.name, self.stem + ".pdf")
         open(self.pdf, "w").close()
+        # upload 现在有硬门禁（audit PASS + 人抽查过 PDF）：这里按要求造出这两个前提，
+        # 用例本身验证的是"确认闸门"，不是门禁本身（门禁在 test_nbkit_gates.py 单独测）。
+        draft = os.path.join(self.tmp.name, "draft.ipynb")
+        open(draft, "w").close()
+        with contextlib.redirect_stdout(io.StringIO()):
+            nbkit.record_audit("c", "实验一", draft, {"cells": 1, "images": 0})
+            nbkit.gate_set("c", "实验一", pdf_checked=True, pdf_path=self.pdf)
         self.v = {
             "course": "c", "course_label": "课程",
             "student_id": "1", "student_name": "测试姓名",
@@ -277,6 +289,15 @@ class UploadFlowTests(unittest.TestCase):
         ul.inspect_assignment = self.orig_inspect
         ul.submit_assignment = self.orig_submit
         ul.submit_uploaded_files = self.orig_submit_ids
+        if self._old_state is None:
+            os.environ.pop("NBKIT_STATE_DIR", None)
+        else:
+            os.environ["NBKIT_STATE_DIR"] = self._old_state
+        if self._old_log is None:
+            os.environ.pop("NBKIT_LOG_DIR", None)
+        else:
+            os.environ["NBKIT_LOG_DIR"] = self._old_log
+        self.state.cleanup()
         self.tmp.cleanup()
 
     def _patch(self, state):

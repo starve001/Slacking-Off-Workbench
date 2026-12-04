@@ -27,3 +27,25 @@
 - **upload 跑完只打印计划、没提交** ⇒ 默认 dry-run ⇒ 用户二次确认后加 `--yes`；已有提交还要 `--force`
 - **上传计划里 ipynb 被跳过** ⇒ 作业 `allowed_extensions` 只允许 pdf ⇒ 正常，按计划只传 PDF；要传 ipynb 得换作业或问老师
 - **上传目标不是想要的单元** ⇒ 目标只由 URL 的 `/courses/<id>/assignments/<id>` 决定，`--course` 只是档案条目 ⇒ 核对 dry-run 打印的 URL 与作业标题
+- **deliver / pdf / upload 报"被门禁拒绝：没有 audit PASS 记录"** ⇒ 硬门禁：交付必须建立在真跑过的 notebook 上 ⇒ 先 `run`，再 `audit <nb> --course <k> --exp "<实验名>" --record`；不要用 `NBKIT_GATE=off` 绕（那是迁移旧项目专用，会打印警告）
+- **门禁报"源 notebook 在 audit 之后被改过（sha256 不一致）"** ⇒ manifest 绑的是 audit 那一刻的文件指纹 ⇒ 重跑 `audit --record`；改完不重审就想交付，说明门禁在正常工作
+- **upload 报"人还没抽查 PDF（第一道门）"** ⇒ 少了人的确认落盘 ⇒ 把 PDF 路径/页数/大小给用户看，确认合格后 `gate set --course <k> --exp "<实验名>" --pdf-checked`；重新出过 PDF 会重置该标记，必须重新看
+- **pdf 报"manifest 里没有 PDF 记录"** ⇒ 还没出过 PDF 或实验名对不上 ⇒ 先 `pdf <nb> --exp "<实验名>"`；实验名必须与 `audit --record` 用的完全一致
+- **凭据缺失（"凭据文件里没有条目 X"）** ⇒ 账号密码已从 profile 移到 `lms-credentials.json` ⇒ `init --course <k> --lms-user ... --lms-pass ...`；只写文件、不回显、不进档案
+- **`grep -i password profile.json` 还能搜到明文** ⇒ 旧档案没迁移 ⇒ `python nbkit.py migrate-credentials`（幂等；先写文件回读校验再清档案，不打印、不备份）
+- **迁移提示"只有账号或只有密码，不完整"** ⇒ 半份凭据不搬（搬过去等于谎报"已登记"）⇒ 补全后重跑 `init --lms-user/--lms-pass`
+- **`crawl --batch` 报"缺课程号"** ⇒ 批量要 `lms.course_id`，新档案没有 ⇒ 先用单 URL 爬一次（会自动落盘课程号），或 `set courses.<k>.lms.course_id=<号>`
+- **爬下来的 md 正文后半段没了** ⇒ 旧版按 `</div>\s*</div>` 正则截正文，遇到嵌套 div 就提前收尾 ⇒ 已修为 div 深度平衡扫描（2026-12-04），仍截断就把页面 HTML 存下来比对，别手改 md
+- **上传日志写不了（提示 but 不影响结果）** ⇒ `logs/` 无写权限或路径被占 ⇒ 日志只是元数据，提交结果以 LMS 回读为准；确认目录权限后重跑，或用 `NBKIT_LOG_DIR` 指到可写目录
+- **`clean` 提示 unknown** ⇒ 只删本工具生成的临时件与 `--logs` 日志，不给通配符 ⇒ 显式列路径；清日志用 `clean --logs`（`--all` 连目录）
+- **audit 打印「超宽行: N」/ `lint` 退出码 1** ⇒ 代码单元格单行超过 80 显示列，A4 PDF 会折行、长 token 还会被右侧裁掉 ⇒ 按 `lint` 列出的 `[cell x 第 y 行]` 改成括号续行（长字符串拆相邻字面量），重建后重跑 `run` + `audit --record`；不要只改输出不改代码
+- **中文注释看起来不长却被判超宽** ⇒ 宽度按显示列算：中文/全角算 2 列、tab 算 4 列，不是 `len()` ⇒ 用 `lint` 的列数为准，41 个汉字已经是 82 列
+- **lint 说 80 列、audit 却按别的阈值判** ⇒ 阈值优先级：命令行 `--max-line` > 档案 `tools.notebook.max_code_line` > 80 ⇒ 两边用同一个值，别一处 100 一处默认
+- **pdf/deliver 报「最后一次 audit 记录里还有 N 行超过 80 显示列」** ⇒ 排版门禁：manifest 存了超宽行数，N>0 就是"PDF 会折行/截断"⇒ `lint` 看清单 → 重构换行（不删内容）→ 重跑 `audit --record`（改过文件，旧 PASS 会失效）→ 再 `pdf`；确有不可拆的长 token 才调大 `tools.notebook.max_code_line` 并重记录
+- **交付前想把超宽当失败** ⇒ `audit --strict-lines` ⇒ 超宽会清空 manifest 的 PASS 并抛错，适合严格交付；日常建议先 `lint` 改干净再 `audit --record`
+
+- **为了过 80 列把代码删一行/截字符串/加省略号** ⇒ 那是伪造交付物，不是排版 ⇒ 只许重构换行（括号续行、相邻字面量、长参数一行一个）；`lint`/`audit` 只报告不改文件，改完必须重跑 `run` 且输出与改前一致
+- **PDF 里代码右侧仍像被切掉半行** ⇒ 先 `lint` 确认有没有超宽行；若 0 超宽仍如此，是旧 HTML/旧 CSS 缓存 ⇒ 重跑 `pdf`（现模板 `pre` 只有 `pre-wrap`，无 `overflow:hidden`，不会裁字）；`trim` 只截输出、不碰代码
+
+
+

@@ -1,83 +1,53 @@
 """
 爬取 LMS 实验操作手册并保存为 Markdown。
+
 用法:
-    # 单URL爬取（原有用法）
+    # 单 URL（课程号从 URL 解析，不硬编码）
     python crawl_lms.py <URL>
     python crawl_lms.py http://10.30.0.135/courses/194/assignments/2179?module_item_id=8601
-    
-    # 批量爬取（新增用法）
+
+    # 批量（作业号范围 + module_item_id 范围，课程号取自档案 lms.course_id）
     python crawl_lms.py --batch <start_assign> <end_assign> <start_module> <end_module>
     python crawl_lms.py --batch 2181 2184 8603 8606
-    （说明：start_assign=2181, end_assign=2184 → assignments范围；start_module=8603, end_module=8606 → module_item_id范围）
 
-环境变量（可选，不设置则交互输入）:
-    LMS_USERNAME  登录账号
-    LMS_PASSWORD  登录密码
-    LMS_BASE      LMS 地址，默认 http://10.30.0.135
+环境变量（由 nbkit.py crawl 注入；也可手动设置，不设置则交互输入）:
+    LMS_USERNAME   登录账号
+    LMS_PASSWORD   登录密码
+    LMS_BASE       LMS 地址，默认 http://10.30.0.135
+    LMS_COURSE_ID  批量模式的课程号（单 URL 爬过一次后 nbkit 会自动落盘到档案）
+
+登录 / CSRF / URL 解析统一来自 lms_client.py，与 upload_lms.py 共用一份事实源。
 """
 
-import re
 import os
+import re
 import sys
 from html import unescape
 
 import requests
 
+from lms_client import (  # noqa: F401  (login 按旧名 re-export)
+    DEFAULT_LMS_BASE,
+    UploadError,
+    login,
+    make_session,
+    parse_assignment_url,
+)
 
-BASE = os.environ.get("LMS_BASE", "http://10.30.0.135")
-LOGIN_URL = f"{BASE}/login/lms"
-
-
-def login(session: requests.Session, username: str, password: str) -> bool:
-    """登录 LMS，返回是否成功。"""
-    # 先访问目标页面获取 CSRF token
-    resp = session.get(f"{BASE}/courses/194", allow_redirects=True)
-    resp.raise_for_status()
-
-    # 从登录页面提取 token
-    token_match = re.search(
-        r'name="authenticity_token" value="([^"]+)"', resp.text
-    )
-    if not token_match:
-        print("未找到 CSRF token，可能已登录或页面结构变化")
-        return "login" not in resp.url
-
-    token = token_match.group(1)
-
-    resp = session.post(
-        LOGIN_URL,
-        data={
-            "utf8": "\u2713",
-            "authenticity_token": token,
-            "redirect_to_ssl": "1",
-            "pseudonym_session[unique_id]": username,
-            "pseudonym_session[password]": password,
-            "pseudonym_session[remember_me]": "0",
-        },
-        allow_redirects=True,
-    )
-    resp.raise_for_status()
-    return "登录" not in resp.text[-2000:]
+BASE = os.environ.get("LMS_BASE", DEFAULT_LMS_BASE)
 
 
 def html_to_markdown(html: str) -> str:
-    """将 user_content 区域的 HTML 转为 Markdown。"""
-    # 提取 user_content div
-    m = re.search(
-        r'class="description user_content"[^>]*>(.*?)</div>\s*</div>',
-        html, re.DOTALL,
-    )
-    if not m:
-        raise ValueError("未找到 user_content 区域")
+    """将 user_content 区域的 HTML 转为 Markdown。
 
-    content = m.group(1)
+    提取用 div 深度平衡扫描：旧实现靠 `</div>\\s*</div>` 正则，遇到课件里嵌套表格/列表就
+    提前截断，正文后半段整段丢失。取不到 user_content 时按 description → #content → body 逐级兜底。
+    """
+    content = _extract_user_content(html)
 
     # ---- 第一步: 标记代码块区域，避免内部标签被误处理 ----
-    # 处理 <pre> ... </pre>
     content = re.sub(r'<pre[^>]*>', '\n```\n', content)
     content = re.sub(r'</pre>', '\n```\n', content)
-
-    # 处理 <code> ... </code>（pre 内部的 code 会被上面的处理覆盖，这里是行内代码）
     content = re.sub(r'<code[^>]*>', '`', content)
     content = re.sub(r'</code>', '`', content)
 
@@ -101,6 +71,10 @@ def html_to_markdown(html: str) -> str:
     content = re.sub(r'<ol[^>]*>', '\n', content)
     content = re.sub(r'</ol>', '\n', content)
 
+    # 表格：按行/格摊平，避免整张表粘成一行
+    content = re.sub(r'<tr[^>]*>', '\n', content)
+    content = re.sub(r'</t[dh]>', ' | ', content)
+
     # ---- 第三步: 行内元素 ----
     content = re.sub(r'<strong[^>]*>', '**', content)
     content = re.sub(r'</strong>', '**', content)
@@ -122,19 +96,13 @@ def html_to_markdown(html: str) -> str:
     content = unescape(content)
     content = content.replace('\u00a0', '')    # &nbsp; → 直接删除
     content = content.replace('\u200b', '')    # 零宽空格
-    # 逐行处理：空白行 → 空行
     lines = content.split('\n')
     cleaned = []
     for line in lines:
         s = line.strip()
-        if s == '':
-            cleaned.append('')
-        else:
-            cleaned.append(s)
+        cleaned.append(s)
     content = '\n'.join(cleaned)
-    # 合并连续空行，但保留代码块标记前后有空行
     content = re.sub(r'\n{3,}', '\n\n', content)
-    # 确保代码块前后有空行
     content = re.sub(r'([^\n])\n```', r'\1\n\n```', content)
     content = re.sub(r'```\n([^\n`])', r'```\n\n\1', content)
     content = content.strip()
@@ -143,6 +111,44 @@ def html_to_markdown(html: str) -> str:
     content = _fix_code_blocks(content)
 
     return content + '\n'
+
+
+def _extract_user_content(html: str) -> str:
+    """按 div 深度平衡取出 user_content 内部 HTML；取不到逐级兜底。"""
+    html = html or ""
+    open_re = re.compile(
+        r'<div[^>]*class=["\'][^"\']*user_content[^"\']*["\'][^>]*>', re.I)
+    m = open_re.search(html)
+    if not m:
+        # 兜底 1：description 区域（老版 Canvas 没有 user_content）
+        m = re.search(r'<div[^>]*class=["\'][^"\']*description[^"\']*["\'][^>]*>', html, re.I)
+    if not m:
+        # 兜底 2：#content 容器
+        m = re.search(r'<div[^>]*id=["\']content["\'][^>]*>', html, re.I)
+    if not m:
+        # 兜底 3：整页 body，至少不空手而归
+        body = re.search(r'<body[^>]*>(.*)</body>', html, re.I | re.S)
+        if body:
+            return body.group(1)
+        raise ValueError("未找到 user_content 区域（也没有 description / #content / body）")
+
+    return _balanced_div(html, m.end())
+
+
+def _balanced_div(html: str, start: int) -> str:
+    """从 start 起扫描 div 开合，返回深度归零前的内容（不含最外层闭合标签）。"""
+    depth = 1
+    pos = start
+    tag_re = re.compile(r'<div\b[^>]*>|</div\s*>', re.I)
+    while depth > 0:
+        m = tag_re.search(html, pos)
+        if not m:
+            return html[start:]           # 页面被截断：给到末尾，总比丢正文好
+        depth += -1 if m.group(0).lower().startswith("</") else 1
+        if depth == 0:
+            return html[start:m.start()]
+        pos = m.end()
+    return html[start:]
 
 
 def _detect_lang(code: str) -> str:
@@ -174,7 +180,6 @@ def _fix_code_blocks(text: str) -> str:
         stripped = line.strip()
 
         if stripped == '```' and i + 1 < len(lines):
-            # 检查后续行是否有 backtick 包裹
             peek = i + 1
             has_wrapping = False
             while peek < len(lines) and lines[peek].strip() != '```':
@@ -216,17 +221,16 @@ def extract_title(html: str) -> str:
     m = re.search(r'<title>([^<]+)</title>', html)
     if m:
         title = unescape(m.group(1)).strip()
-        # 移除 LMS 后缀
         title = re.sub(r'\s*[：:]\s*LMS\s*$', '', title)
         return title
     return "实验手册"
 
 
 def crawl_single_url(session: requests.Session, url: str) -> None:
-    """爬取单个URL并保存为Markdown（复用已登录的session）"""
+    """爬取单个 URL 并保存为 Markdown（复用已登录的 session）。"""
     try:
         print(f"\n[抓取] 正在处理: {url}")
-        resp = session.get(url)
+        resp = session.get(url, timeout=60)
         resp.raise_for_status()
         resp.encoding = 'utf-8'
 
@@ -250,56 +254,70 @@ def crawl_single_url(session: requests.Session, url: str) -> None:
         print(f"[错误] 处理 {url} 失败: {str(e)}")
 
 
-def generate_batch_urls(start_assign: int, end_assign: int, start_module: int, end_module: int) -> list:
-    """根据范围生成批量URL列表"""
+def generate_batch_urls(start_assign: int, end_assign: int, start_module: int, end_module: int,
+                        base: str | None = None, course_id: str | None = None) -> list:
+    """根据范围生成批量 URL 列表；课程号来自档案，不再硬编码 194。"""
+    base = (base or BASE).rstrip("/")
+    cid = str(course_id or os.environ.get("LMS_COURSE_ID") or "").strip()
+    if not cid.isdigit():
+        raise ValueError(
+            "批量模式缺课程号：档案 courses.<k>.lms.course_id 没记录。\n"
+            "先用单 URL 爬一次（nbkit 会自动把课程号落盘），或 "
+            "python nbkit.py set courses.<k>.lms.course_id=<课程号>"
+        )
     urls = []
-    # 校验数值范围（assign和module的数量要一致）
     assign_count = end_assign - start_assign + 1
     module_count = end_module - start_module + 1
     if assign_count != module_count or assign_count <= 0:
         raise ValueError("assignments范围和module_item_id范围的数量不匹配，或范围无效")
-    
-    # 生成URL
+
     for i in range(assign_count):
         assign_id = start_assign + i
         module_id = start_module + i
-        url = f"{BASE}/courses/194/assignments/{assign_id}?module_item_id={module_id}"
-        urls.append(url)
+        urls.append(f"{base}/courses/{cid}/assignments/{assign_id}?module_item_id={module_id}")
     return urls
 
 
 def main():
-    """主函数：处理命令行参数，支持单URL/批量模式"""
-    # 获取账号密码
+    """主函数：处理命令行参数，支持单 URL/批量模式。"""
+    target_url = None
+    batch = False
+    if len(sys.argv) == 2 and not sys.argv[1].startswith("--"):
+        target_url = sys.argv[1]
+    elif len(sys.argv) == 6 and sys.argv[1] == "--batch":
+        batch = True
+    else:
+        print(__doc__)
+        sys.exit(1)
+
+    course_id = os.environ.get("LMS_COURSE_ID", "").strip()
+    if target_url:
+        course_id, _aid = parse_assignment_url(target_url)
+    if not course_id.isdigit():
+        print(f"[错误] {('批量模式' if batch else '单 URL 模式')}缺课程号："
+              "档案 courses.<k>.lms.course_id 没记录。\n"
+              "先用单 URL 爬一次（nbkit 会自动把课程号落盘），或 "
+              "python nbkit.py set courses.<k>.lms.course_id=<课程号>")
+        sys.exit(1)
+
     user = os.environ.get("LMS_USERNAME") or input("账号: ").strip()
     pwd = os.environ.get("LMS_PASSWORD") or input("密码: ").strip()
     if not user or not pwd:
         print("账号密码不能为空")
         sys.exit(1)
 
-    # 初始化session并登录
-    session = requests.Session()
-    session.headers.update({
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/120.0.0.0 Safari/537.36"
-        ),
-    })
-
+    session = make_session()
     print("[登录] 正在登录...")
-    if not login(session, user, pwd):
-        print("[登录] 登录失败，请检查账号密码")
+    try:
+        login(session, os.environ.get("LMS_BASE", DEFAULT_LMS_BASE), user, pwd, course_id)
+    except UploadError as e:
+        print(f"[登录] 失败：{e}")
         sys.exit(1)
     print("[登录] 登录成功！")
 
-    # 处理命令行参数
-    if len(sys.argv) == 2:
-        # 单URL模式
-        target_url = sys.argv[1]
+    if target_url:
         crawl_single_url(session, target_url)
-    elif len(sys.argv) == 6 and sys.argv[1] == "--batch":
-        # 批量模式：--batch start_assign end_assign start_module end_module
+    else:
         try:
             start_assign = int(sys.argv[2])
             end_assign = int(sys.argv[3])
@@ -309,26 +327,21 @@ def main():
             print("批量模式参数必须为整数！")
             print(__doc__)
             sys.exit(1)
-        
-        # 生成批量URL
+
         try:
-            urls = generate_batch_urls(start_assign, end_assign, start_module, end_module)
+            urls = generate_batch_urls(start_assign, end_assign, start_module, end_module,
+                                       course_id=course_id)
             print(f"\n[批量] 生成 {len(urls)} 个URL待爬取:")
             for idx, url in enumerate(urls, 1):
                 print(f"       {idx}. {url}")
         except ValueError as e:
             print(f"[批量] 生成URL失败: {e}")
             sys.exit(1)
-        
-        # 批量爬取
+
         print("\n[批量] 开始批量爬取...")
         for url in urls:
             crawl_single_url(session, url)
         print("\n[批量] 所有URL处理完成！")
-    else:
-        # 参数错误，显示帮助
-        print(__doc__)
-        sys.exit(1)
 
 
 if __name__ == "__main__":

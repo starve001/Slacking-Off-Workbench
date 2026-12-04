@@ -3,7 +3,7 @@
     "环境档案模板：复制成本技能目录下的 profile.json 再改，或用 `python scripts/nbkit.py init/set` 写入。",
     "本文件是仓库里唯一允许出现路径样子的地方，全部为占位值，不含任何真实个人信息。",
     "字段缺了不会瞎猜：`python scripts/nbkit.py check` 会打印标准题面让 agent 来问。",
-    "LMS 账号密码明文存在这里（本机使用），不要把 profile.json 发给别人。"
+    "LMS 账号密码不在这里：档案只留 lms.cred_file 引用，真凭据在 lms-credentials.json（gitignore）。"
   ],
   "student": {
     "id": "REPLACE-WITH-YOUR-ID",
@@ -22,11 +22,11 @@
       "display_name": "Python 3",
       "lms": {
         "base": "REPLACE-LMS-BASE",
-        "username": "REPLACE-LMS-USERNAME",
-        "password": "REPLACE-LMS-PASSWORD"
+        "cred_file": "lms-credentials.json（相对技能目录；$NBKIT_CRED_FILE 可覆盖）",
+        "course_id": "可选：LMS 课程号；单 URL 爬过一次会自动落盘，批量爬取要用"
       },
       "upload": {
-        "files": "pdf | both | ask（第一次上传时问一次：只传 PDF / PDF+ipynb 都传 / 每次询问）"
+        "files": "pdf | both：每次上传前的预填默认值（实际每次都要问，--files 显式选择）"
       },
       "cover": {
         "course_name": "可选：封面课程名称，缺省用 label"
@@ -34,6 +34,9 @@
     }
   },
   "tools": {
+    "notebook": {
+      "max_code_line": "可选：代码单元格单行上限（显示列，40–200），默认 80；中文算 2 列，超了 PDF 会折行截断"
+    },
     "print_pdf": {
       "engine": "chrome-headless",
       "path": "REPLACE-OR-LEAVE-OUT-FOR-AUTODETECT",
