@@ -26,7 +26,7 @@ const agent = require('../lib/agent');
 function clearRuns() {
   if (!fs.existsSync(RUNS)) return;
   for (const f of fs.readdirSync(RUNS)) {
-    if (/^[A-Za-z0-9_-]+\.(trace|audit)\.json$/.test(f)) fs.unlinkSync(path.join(RUNS, f));
+    if (/^[A-Za-z0-9_-]+\.(trace|audit|state)\.json$/.test(f)) fs.unlinkSync(path.join(RUNS, f));
   }
 }
 test.beforeEach(() => clearRuns());
@@ -112,12 +112,11 @@ test('agent: 决策工具失败时禁止降级为 mock（DECISION_DEGRADE_FORBID
   assert.ok(r.trace.some((t) => t.event === 'degrade_forbidden'));
 });
 
-test('agent: 非决策工具降级被标记 degraded，provider.mode 为 mixed', async () => {
+test('agent: 非决策工具失败不降级 mock，直接 failed 并保留 trace', async () => {
   let call = 0;
   const flaky = {
     id: 'flaky-live', model: 'x', mock: false,
     async chat(messages) {
-      // 第一次 decide 成功，后续 draft 失败触发降级
       call++;
       if (call === 1) {
         return { content: JSON.stringify({ intent: '闲聊', danger: 2, should_reply_now: true, best_action: 'draft', confidence: 0.9 }) };
@@ -126,10 +125,11 @@ test('agent: 非决策工具降级被标记 degraded，provider.mode 为 mixed',
     },
   };
   const r = await agent.run(flaky, { task: '周末约饭', retry: 0, approvals: { 3: true, 5: true } });
-  assert.equal(r.degraded, true);
-  assert.ok(r.degradedSteps.length > 0);
-  assert.equal(r.provider.requestedMode, 'live');
-  assert.equal(r.provider.mode, 'mixed');
+  assert.equal(r.status, 'failed');
+  assert.equal(r.degraded, false);
+  assert.equal(r.provider.mode, 'live');
+  assert.equal(r.filled, null);
+  assert.ok(r.trace.some((t) => t.event === 'failed' && t.tool === 'llm.draft'));
 });
 
 test('agent: runId 路径穿越被拒绝，回退为安全 ID', async () => {

@@ -1085,14 +1085,70 @@ async function loadRuns() {
 
 async function openRun(runId) {
   if (state.activeSection !== 'jev_reply') switchSection('jev_reply');
-  const r = await get('/api/agent/runs/' + encodeURIComponent(runId));
-  if (!r) return;
+  const st = await get('/api/agent/runs/' + encodeURIComponent(runId) + '/state').catch(() => null);
+  const r = st?.result || await get('/api/agent/runs/' + encodeURIComponent(runId)).catch(() => null);
+  if (!r && !st) return;
   state.currentRun = runId;
-  $('#chat-title').textContent = (r.task || '会话').slice(0, 24);
+  $('#chat-title').textContent = ((st?.task || r?.task) || '会话').slice(0, 24);
   const m = $('#messages'); m.innerHTML = '';
-  addUserMessage(r.task, false);
-  addAgentMessage(r, false);
+  addUserMessage(st?.task || r.task, false);
+  if (st && !['done', 'failed', 'cancelled'].includes(st.status)) {
+    const wrap = addRunPlaceholder(runId);
+    watchRun(runId, wrap);
+  } else if (r) {
+    addAgentMessage(r, false);
+  }
   loadRuns();
+}
+
+/** 异步 run 占位气泡：进度、取消、待批动作批准续跑。 */
+function addRunPlaceholder(runId) {
+  const m = $('#messages');
+  $('#welcome')?.remove();
+  const wrap = el('div', 'msg agent');
+  wrap.innerHTML = `<div class="bubble"><div class="label">摸鱼Agent · ${esc(runId)}</div><div class="run-progress muted">排队中…</div><div class="run-actions"></div></div>`;
+  m.appendChild(wrap); scrollBottom();
+  return wrap;
+}
+
+async function watchRun(runId, wrap) {
+  const progress = wrap.querySelector('.run-progress');
+  const actions = wrap.querySelector('.run-actions');
+  for (;;) {
+    let st;
+    try { st = await get('/api/agent/runs/' + encodeURIComponent(runId) + '/state'); }
+    catch (e) { progress.textContent = '状态读取失败：' + e.message; return null; }
+    const doneSteps = (st.completedStepIds || []).join(',') || '无';
+    progress.textContent = `状态 ${st.status} · 已完成步骤 ${doneSteps} · trace ${st.trace?.length || 0} 条`;
+    actions.innerHTML = '';
+    if (['done', 'failed', 'cancelled'].includes(st.status)) {
+      const record = st.result || await get('/api/agent/runs/' + encodeURIComponent(runId)).catch(() => null);
+      wrap.remove();
+      if (record) addAgentMessage(record);
+      loadRuns();
+      return record;
+    }
+    if (st.status === 'awaiting_approval' && st.pendingAction) {
+      const pa = st.pendingAction;
+      const info = el('div', 'warnbox', `待批准动作：步骤 ${pa.step} · ${esc(pa.tool)} · ${esc(pa.desc || '')}（digest ${esc(String(pa.digest).slice(0, 12))}…）`);
+      const approveBtn = el('button', 'btn', '批准此动作并续跑');
+      approveBtn.onclick = async () => {
+        approveBtn.disabled = true;
+        try {
+          const grant = await post('/api/agent/approval', { actions: [{ step: pa.step, tool: pa.tool, args: pa.args }] });
+          await post('/api/agent/runs/' + encodeURIComponent(runId) + '/resume', { approvalToken: grant.token });
+        } catch (e) { progress.textContent = '续跑失败：' + e.message; approveBtn.disabled = false; }
+      };
+      actions.appendChild(info); actions.appendChild(approveBtn);
+    }
+    const cancelBtn = el('button', 'btn ghost', '取消运行');
+    cancelBtn.onclick = async () => {
+      cancelBtn.disabled = true;
+      try { await post('/api/agent/runs/' + encodeURIComponent(runId) + '/cancel', {}); } catch (_) {}
+    };
+    actions.appendChild(cancelBtn);
+    await new Promise((r) => setTimeout(r, 600));
+  }
 }
 
 // ---------- 消息渲染 ----------
@@ -1108,13 +1164,10 @@ function addAgentMessage(r, scroll = true) {
   const wrap = el('div', 'msg agent');
   const bubble = el('div', 'bubble');
   // 透明度：降级时明确标注实际执行模式，避免把 mock 结果误认为 live
-  const modeTag = r.degraded ? `${r.provider?.requestedMode || ''}→mixed（步骤 ${(r.degradedSteps || []).join(',')} 降级）` : (r.provider?.mode || 'mock');
+  const modeTag = r.provider?.mode || 'mock';
   const deciderTag = r.decider?.backend ? `决策:${r.decider.backend}` : '';
   bubble.appendChild(el('div', 'label', `摸鱼Agent · ${r.runId} · ${r.provider?.id || 'mock'} / ${r.provider?.model || ''} · ${modeTag}${deciderTag ? ' · ' + deciderTag : ''}`));
 
-  if (r.degraded) {
-    bubble.appendChild(el('div', 'warnbox', `⚠ 部分步骤调用失败已降级为本地模拟（${(r.degradedSteps || []).join('、')}），结果仅供参考。`));
-  }
   if (r.error) {
     bubble.appendChild(el('div', 'warnbox', `执行异常：${esc(r.error.message)}`));
   }
@@ -1181,31 +1234,27 @@ async function send() {
 
   const preset = $('#model-select').value;
   const approve = $('#auto-approve').checked;
+  const realMode = $('#real-mode').checked;
   try {
-    // auto-approve 开启时，先向服务端申请一次性审批凭证（前端不再自造 approvals）。
-    // 关闭时不申请，gate 步骤会停在 awaiting_approval，由服务端兜底。
+    // auto-approve 开启时先申请一次性审批凭证（绑定默认计划动作 digest）；
+    // 关闭时 gate 停在 awaiting_approval，可在气泡里批准具体动作续跑。
     let approvalsPayload = {};
     if (approve) {
-      const grant = await post('/api/agent/approval', { steps: [3, 5] });
+      const grant = await post('/api/agent/approval', { steps: [3, 5], task: text, realMode });
       approvalsPayload = { approvalToken: grant.token };
     }
-    const r = await post('/api/agent/run', {
+    const st = await post('/api/agent/runs', {
       preset, task: text,
       model: $('#model-id').value.trim() || undefined,
-      // 内置预设固定官方端点；只有 custom 才把用户填写的 API 地址发给后端。
       baseUrl: preset === 'custom' ? ($('#base-url').value.trim() || undefined) : undefined,
-      realMode: $('#real-mode').checked,
+      realMode,
       ...approvalsPayload,
     });
-    state.currentRun = r.runId;
-    addAgentMessage(r);
+    state.currentRun = st.runId;
     $('#chat-title').textContent = text.slice(0, 24);
-    loadRuns();
-  } catch (e) {
-    const m = $('#messages');
-    const w = el('div', 'msg agent');
-    w.innerHTML = `<div class="avatar">M</div><div class="bubble"><div class="warnbox">${esc(e.message)}</div></div>`;
-    m.appendChild(w); scrollBottom();
+    const wrap = addRunPlaceholder(st.runId);
+    state.busy = false; $('#send').disabled = false; $('#send').textContent = '发送 ▶';
+    await watchRun(st.runId, wrap);
   } finally { state.busy = false; $('#send').disabled = false; $('#send').textContent = '发送 ▶'; }
 }
 
