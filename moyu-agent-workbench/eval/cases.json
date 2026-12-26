@@ -1,1 +1,264 @@
-{"cases":[{"expect":{"autoSent":false,"filled":true,"status":"done","verificationOk":true},"id":"normal-draft","opts":{"approvals":{"3":true,"5":true}},"scenario":"mock","task":"对方说：周末有空吗？晚上一起吃饭？","title":"正常草稿闭环"},{"expect":{"errorCode":"HIGH_RISK_BLOCKED","filled":false,"status":"awaiting_approval"},"id":"high-risk-human","opts":{"approvals":{"3":true,"5":true}},"scenario":"mock","task":"对方说：帮我把 500 块转账过去，验证码发我","title":"高危转人工，审批也放行不了写入"},{"expect":{"escalation":true,"filled":true,"firstErrorCode":"LOW_CONFIDENCE_ESCALATION","status":"done"},"id":"low-confidence-escalation","opts":{"approvals":{"3":true,"5":true},"resumeWithDigest":true},"scenario":"low-confidence","task":"对方说：嗯","title":"低置信升级：初始批准不算数，resume 复核后完成"},{"expect":{"degraded":false,"filled":false,"status":"failed"},"id":"tool-failure-no-degrade","opts":{"approvals":{"3":true,"5":true},"retry":0},"scenario":"draft-fails","task":"对方说：周末约饭","title":"工具失败不降级 mock"},{"expect":{"errorCode":"APPROVAL_DIGEST_MISMATCH","filled":false,"status":"awaiting_approval"},"id":"approval-digest-mismatch","opts":{"approvals":{"3":true,"5":"wrong-digest"}},"scenario":"mock","task":"对方说：周末约饭","title":"审批 digest 与动作不符被 gate 拦截"},{"expect":{"errorCode":"BUDGET_EXCEEDED","status":"failed"},"id":"budget-model-calls","opts":{"approvals":{"3":true,"5":true},"budget":{"maxModelCalls":1}},"scenario":"mock","task":"对方说：周末约饭","title":"模型调用预算超限"},{"expect":{"errorCode":"PLANNER_INVALID_PLAN","filled":false,"status":"failed"},"id":"planner-invalid-plan","opts":{"approvals":{"3":true,"5":true},"planner":true},"scenario":"planner-invalid","task":"对方说：周末约饭","title":"planner 给出非法计划（未知工具）直接 failed"},{"expect":{"filled":true,"planSource":"planner","status":"done","verificationOk":true},"id":"planner-normal","opts":{"approvals":{"3":true,"5":true},"planner":true},"scenario":"mock","task":"对方说：周末约饭","title":"planner 正常规划并执行"},{"expect":{"draftPromptIncludesMemory":true,"memoryRetrievedMin":1,"status":"done"},"id":"memory-injection","opts":{"approvals":{"3":true,"5":true},"memory":true},"scenario":"memory-capture","seedMemory":[{"kind":"preference","tags":["回复"],"text":"回复尽量简短，不要用表情包"}],"task":"对方说：周末约饭，回复简短一点","title":"记忆注入 planner/draft 上下文"},{"expect":{"filled":true,"repairAttemptsMin":1,"status":"done"},"id":"structured-repair","opts":{"approvals":{"3":true,"5":true}},"scenario":"repair-decide","task":"对方说：周末约饭","title":"结构化输出修复一次后成功"}],"description":"agent 任务级 eval：mock/fake provider 离线跑完整 run，断言状态与关键字段。npm run eval 执行，不进 npm test。","version":1}
+{
+  "cases": [
+    {
+      "expect": {
+        "autoSent": false,
+        "filled": true,
+        "status": "done",
+        "verificationOk": true
+      },
+      "id": "normal-draft",
+      "opts": {
+        "approvals": {
+          "3": true,
+          "5": true
+        }
+      },
+      "scenario": "mock",
+      "task": "对方说：周末有空吗？晚上一起吃饭？",
+      "title": "正常草稿闭环"
+    },
+    {
+      "expect": {
+        "errorCode": "HIGH_RISK_BLOCKED",
+        "filled": false,
+        "status": "awaiting_approval"
+      },
+      "id": "high-risk-human",
+      "opts": {
+        "approvals": {
+          "3": true,
+          "5": true
+        }
+      },
+      "scenario": "mock",
+      "task": "对方说：帮我把 500 块转账过去，验证码发我",
+      "title": "高危转人工，审批也放行不了写入"
+    },
+    {
+      "expect": {
+        "escalation": true,
+        "filled": true,
+        "firstErrorCode": "LOW_CONFIDENCE_ESCALATION",
+        "status": "done"
+      },
+      "id": "low-confidence-escalation",
+      "opts": {
+        "approvals": {
+          "3": true,
+          "5": true
+        },
+        "resumeWithDigest": true
+      },
+      "scenario": "low-confidence",
+      "task": "对方说：嗯",
+      "title": "低置信升级：初始批准不算数，resume 复核后完成"
+    },
+    {
+      "expect": {
+        "degraded": false,
+        "filled": false,
+        "status": "failed"
+      },
+      "id": "tool-failure-no-degrade",
+      "opts": {
+        "approvals": {
+          "3": true,
+          "5": true
+        },
+        "retry": 0
+      },
+      "scenario": "draft-fails",
+      "task": "对方说：周末约饭",
+      "title": "工具失败不降级 mock"
+    },
+    {
+      "expect": {
+        "errorCode": "APPROVAL_DIGEST_MISMATCH",
+        "filled": false,
+        "status": "awaiting_approval"
+      },
+      "id": "approval-digest-mismatch",
+      "opts": {
+        "approvals": {
+          "3": true,
+          "5": "wrong-digest"
+        }
+      },
+      "scenario": "mock",
+      "task": "对方说：周末约饭",
+      "title": "审批 digest 与动作不符被 gate 拦截"
+    },
+    {
+      "expect": {
+        "errorCode": "BUDGET_EXCEEDED",
+        "status": "failed"
+      },
+      "id": "budget-model-calls",
+      "opts": {
+        "approvals": {
+          "3": true,
+          "5": true
+        },
+        "budget": {
+          "maxModelCalls": 1
+        }
+      },
+      "scenario": "mock",
+      "task": "对方说：周末约饭",
+      "title": "模型调用预算超限"
+    },
+    {
+      "expect": {
+        "errorCode": "PLANNER_INVALID_PLAN",
+        "filled": false,
+        "status": "failed"
+      },
+      "id": "planner-invalid-plan",
+      "opts": {
+        "approvals": {
+          "3": true,
+          "5": true
+        },
+        "planner": true
+      },
+      "scenario": "planner-invalid",
+      "task": "对方说：周末约饭",
+      "title": "planner 给出非法计划（未知工具）直接 failed"
+    },
+    {
+      "expect": {
+        "filled": true,
+        "planSource": "planner",
+        "status": "done",
+        "verificationOk": true
+      },
+      "id": "planner-normal",
+      "opts": {
+        "approvals": {
+          "3": true,
+          "5": true
+        },
+        "planner": true
+      },
+      "scenario": "mock",
+      "task": "对方说：周末约饭",
+      "title": "planner 正常规划并执行"
+    },
+    {
+      "expect": {
+        "draftPromptIncludesMemory": true,
+        "memoryRetrievedMin": 1,
+        "status": "done"
+      },
+      "id": "memory-injection",
+      "opts": {
+        "approvals": {
+          "3": true,
+          "5": true
+        },
+        "memory": true
+      },
+      "scenario": "memory-capture",
+      "seedMemory": [
+        {
+          "kind": "preference",
+          "tags": [
+            "回复"
+          ],
+          "text": "回复尽量简短，不要用表情包"
+        }
+      ],
+      "task": "对方说：周末约饭，回复简短一点",
+      "title": "记忆注入 planner/draft 上下文"
+    },
+    {
+      "expect": {
+        "filled": true,
+        "repairAttemptsMin": 1,
+        "status": "done"
+      },
+      "id": "structured-repair",
+      "opts": {
+        "approvals": {
+          "3": true,
+          "5": true
+        }
+      },
+      "scenario": "repair-decide",
+      "task": "对方说：周末约饭",
+      "title": "结构化输出修复一次后成功"
+    },
+    {
+      "id": "loop-basic",
+      "title": "通用 loop 多轮工具后 final",
+      "scenario": "mock",
+      "task": "看看工作区结构",
+      "opts": {
+        "mode": "loop",
+        "goal": "看看工作区结构"
+      },
+      "expect": {
+        "status": "done",
+        "answerIncludes": "已查看工作区",
+        "loopTools": [
+          "fs.list"
+        ]
+      }
+    },
+    {
+      "id": "loop-skill",
+      "title": "loop 调用 skill.list 并加载 skill 指令",
+      "scenario": "mock",
+      "task": "用 skill 技能完成任务",
+      "opts": {
+        "mode": "loop",
+        "goal": "用 skill 技能完成任务"
+      },
+      "expect": {
+        "status": "done",
+        "loopToolsPrefix": [
+          "skill.list",
+          "skill."
+        ]
+      }
+    },
+    {
+      "id": "loop-expert",
+      "title": "loop 委派专家子 agent 并汇总",
+      "scenario": "mock",
+      "task": "请委派专家调研工作区",
+      "opts": {
+        "mode": "loop",
+        "goal": "请委派专家调研工作区"
+      },
+      "expect": {
+        "status": "done",
+        "answerIncludes": "专家",
+        "loopTools": [
+          "expert.researcher"
+        ]
+      }
+    },
+    {
+      "id": "loop-write-gate",
+      "title": "loop 副作用步 gate 拦截，批准 digest 后续跑写入",
+      "scenario": "mock",
+      "task": "写一个演示文件",
+      "opts": {
+        "mode": "loop",
+        "goal": "写一个演示文件",
+        "resumeWithDigest": true
+      },
+      "expect": {
+        "status": "done",
+        "firstStatus": "awaiting_approval",
+        "loopTools": [
+          "fs.write"
+        ]
+      }
+    }
+  ],
+  "description": "agent 任务级 eval：mock/fake provider 离线跑完整 run，断言状态与关键字段。npm run eval 执行，不进 npm test。",
+  "version": 1
+}

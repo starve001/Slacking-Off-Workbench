@@ -13,7 +13,8 @@
  * 审批仍绑定动作 digest，计划变化自然触发重新批准。
  */
 
-const { tools, listTools, validateArgs } = require('./jev-tools');
+const registry = require('./registry');
+const { listTools, validateArgs } = registry;
 const { parseStructured } = require('./structured');
 
 class PlannerError extends Error {
@@ -29,7 +30,7 @@ function normalizePlannedSteps(rawSteps, { maxSteps = 20, idOffset = 0 } = {}) {
     throw new PlannerError(`规划步数 ${rawSteps.length} 超过预算 maxSteps=${maxSteps}`, 'PLANNER_BUDGET_EXCEEDED');
   }
   return rawSteps.map((s, i) => {
-    const tool = s && tools[s.tool];
+    const tool = s && registry.buildTools()[s.tool];
     if (!tool) throw new PlannerError(`规划引用未知工具：${s && s.tool}`, 'PLANNER_INVALID_PLAN');
     const args = (s.args && typeof s.args === 'object' && !Array.isArray(s.args)) ? s.args : {};
     try { validateArgs(s.tool, args); }

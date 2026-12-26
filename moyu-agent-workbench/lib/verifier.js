@@ -13,7 +13,8 @@
  * opts.verify=true 时强制，默认计划/旧调用保持 v2 语义）。
  */
 
-const { tools, validateArgs } = require('./jev-tools');
+const registry = require('./registry');
+const { validateArgs } = registry;
 
 function verifyPlan(plan) {
   const errors = [];
@@ -24,7 +25,7 @@ function verifyPlan(plan) {
   const kindsBefore = [];
   steps.forEach((step, i) => {
     const at = `步骤 ${step && step.id != null ? step.id : i + 1}`;
-    const tool = step && tools[step.tool];
+    const tool = step && registry.buildTools()[step.tool];
     if (!tool) { errors.push(`${at}：未知工具 ${step && step.tool}`); return; }
     if (seenIds.has(step.id)) errors.push(`${at}：步骤 id 重复`);
     seenIds.add(step.id);
@@ -50,7 +51,7 @@ function verifyPlan(plan) {
     }
     kindsBefore.push(tool.kind);
   });
-  if (steps.length && !steps.some((s) => tools[s.tool] && tools[s.tool].kind === 'audit')) {
+  if (steps.length && !steps.some((s) => registry.buildTools()[s.tool] && registry.buildTools()[s.tool].kind === 'audit')) {
     warnings.push('计划缺少 audit 步，本次运行无审计记录');
   }
   return { ok: errors.length === 0, errors, warnings };
@@ -65,7 +66,7 @@ function verifyResult(ctx = {}, plan = [], opts = {}) {
   const errors = [];
   const warnings = [];
   const checks = [];
-  const plannedKinds = new Set((plan || []).map((s) => tools[s.tool] && tools[s.tool].kind).filter(Boolean));
+  const plannedKinds = new Set((plan || []).map((s) => registry.buildTools()[s.tool] && registry.buildTools()[s.tool].kind).filter(Boolean));
   const completedKinds = opts.completedKinds || plannedKinds;
   const d = ctx.decision;
 

@@ -12,7 +12,13 @@
  *         低置信升级 gate、本地记忆注入/沉淀（lib/memory.js）、
  *         observation 反馈与失败重规划一次。均为显式选项，默认行为与 v2 一致。
  *
- * 产品红线不变：fill-only、高危转人工、决策失败禁降级、审批一次性
+ * 通用 agent 模式（mode:'loop'）：ReAct 工具调用循环（lib/loop.js），
+ * 工具来自统一注册表（lib/registry.js：工作区 fs/shell/web + skill + 专家），
+ * 副作用步走同一 digest gate，awaiting_approval 后 resume 续跑该步；
+ * opts.expert 以专家身份跑（白名单强制），opts.skills 预载 skill 指令。
+ * 默认 mode:'workflow' 保持 jev 固定链语义不变。
+ *
+ * 产品红线不变：fill-only、高危转人工、决策失败禁降级（workflow）、审批一次性
  * （HTTP token 层）、trace/audit 脱敏。非决策工具失败不再降级 mock：
  * 失败即 failed 并保留 trace，避免 mock 结果冒充 live。
  *
@@ -28,7 +34,12 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { tools, validateArgs, actionDigest, listTools } = require('./jev-tools');
+const registry = require('./registry');
+const { actionDigest } = registry;
+const loopEngine = require('./loop');
+const skillsLib = require('./skills');
+const expertsLib = require('./experts');
+const getTools = () => registry.buildTools();
 const planner = require('./planner');
 const verifier = require('./verifier');
 const memoryStore = require('./memory');
@@ -84,7 +95,7 @@ function summarize(obj, stepTool) {
     return { redacted: true, fingerprint: fingerprint(obj && obj.snapshot) };
   }
   // 生成/排序/填入结果含候选明文：trace 只记计数与分数，不落原文。
-  const kind = tools[stepTool] && tools[stepTool].kind;
+  const kind = getTools()[stepTool] && getTools()[stepTool].kind;
   if (kind === 'generative') return { redacted: true, draftCount: obj?.drafts?.length || 0 };
   if (kind === 'rank') return { redacted: true, ranked: (obj?.ranked || []).map((r) => ({ score: r.score })) };
   if (kind === 'fill') return { redacted: true, filled: Boolean(obj?.filled || obj?.written), auto_sent: false };
@@ -104,6 +115,12 @@ function redactRecord(record) {
     filled: record.filled ? '[redacted]' : null,
     // 规划理由可能复述任务原文，落盘脱敏；observations 摘要本身已脱敏。
     planRationale: record.planRationale ? '[redacted]' : null,
+    answer: record.answer ? '[redacted]' : null,
+    loopSteps: (record.loopSteps || []).map((st) => ({
+      step: st.step, tool: st.tool, ok: st.ok,
+      thought: st.thought ? '[redacted]' : null,
+      observation: st.observation ? '[redacted]' : null,
+    })),
     redacted: true,
   };
 }
@@ -134,7 +151,7 @@ function subscribe(runId, listener) {
 // ---------- 状态构建 / 持久化 ----------
 function normalizePlan(rawPlan) {
   const plan = (Array.isArray(rawPlan) ? rawPlan : []).map((s) => {
-    const tool = tools[s && s.tool];
+    const tool = getTools()[s && s.tool];
     const args = (s && s.args && typeof s.args === 'object' && !Array.isArray(s.args)) ? s.args : {};
     return {
       id: s && s.id,
@@ -158,7 +175,9 @@ function normalizePlan(rawPlan) {
 }
 
 function createState(provider, opts) {
-  const task = String(opts.task || '').slice(0, 4000);
+  const mode = opts.mode === 'loop' ? 'loop' : 'workflow';
+  const goal = String(opts.goal || opts.task || '').slice(0, 4000);
+  const task = mode === 'loop' ? goal : String(opts.task || '').slice(0, 4000);
   const runId = validRunId(opts.runId)
     ? String(opts.runId)
     : ('RUN-' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase());
@@ -187,9 +206,11 @@ function createState(provider, opts) {
   };
   let plan = [];
   let planError = null;
-  try {
-    plan = normalizePlan(opts.plan || defaultPlan(task, opts.realMode === true)).slice(0, maxSteps);
-  } catch (e) { planError = e; }
+  if (mode === 'workflow') {
+    try {
+      plan = normalizePlan(opts.plan || defaultPlan(task, opts.realMode === true)).slice(0, maxSteps);
+    } catch (e) { planError = e; }
+  }
   const now = new Date().toISOString();
   return {
     runId,
@@ -199,8 +220,15 @@ function createState(provider, opts) {
     provider: { id: provider.id, model: provider.model, mode: provider.mock ? 'mock' : 'live', requestedMode: provider.mock ? 'mock' : 'live' },
     providerSpec: opts.providerSpec || null,
     realMode: opts.realMode === true,
+    mode,
+    goal: mode === 'loop' ? goal : null,
+    expert: mode === 'loop' && opts.expert ? String(opts.expert).slice(0, 50) : null,
+    skills: mode === 'loop' && Array.isArray(opts.skills)
+      ? opts.skills.slice(0, 10).map((x) => String(x).slice(0, 80)) : [],
+    loop: { history: null, pending: null, steps: [], answer: null, nextStepId: 1 },
     plan,
-    planSource: options.planner ? 'planner_pending' : (opts.plan ? 'custom' : 'default'),
+    planSource: mode === 'loop' ? 'loop'
+      : options.planner ? 'planner_pending' : (opts.plan ? 'custom' : 'default'),
     planRationale: null,
     planned: false,
     replanned: false,
@@ -217,6 +245,10 @@ function createState(provider, opts) {
       runId, snapshot: task, decision: null, drafts: null, ranked: null, filled: null,
       observations: [], memory: [], repairAttempts: 0,
       confidenceThreshold: options.confidenceThreshold,
+      depth: 0,
+      workspaceDir: opts.workspaceDir || null,
+      skillsDirs: Array.isArray(opts.skillsDirs) ? opts.skillsDirs : null,
+      expertsFile: opts.expertsFile || null,
     },
     trace: [],
     pendingAction: null,
@@ -234,7 +266,29 @@ const TERMINAL = new Set(['done', 'failed', 'cancelled']);
 function persistState(state) {
   state.updatedAt = new Date().toISOString();
   const copy = JSON.parse(JSON.stringify(state));
+  if (copy.ctx) {
+    delete copy.ctx.sharedUsage;
+    delete copy.ctx.wrapProvider;
+    delete copy.ctx.providerFactory;
+    delete copy.ctx.fetchImpl;
+    delete copy.ctx.lookupImpl;
+    delete copy.ctx.signal;
+  }
   if (TERMINAL.has(state.status)) {
+    copy.goal = null;
+    if (copy.loop) {
+      copy.loop = {
+        history: null, pending: null,
+        answer: state.loop && state.loop.answer && process.env.MOYU_AUDIT_FULL !== '1'
+          ? '[redacted]' : (state.loop && state.loop.answer) || null,
+        steps: ((state.loop && state.loop.steps) || []).map((st) => ({
+          step: st.step, tool: st.tool, ok: st.ok,
+          thought: st.thought && process.env.MOYU_AUDIT_FULL !== '1' ? '[redacted]' : st.thought,
+          observation: st.observation && process.env.MOYU_AUDIT_FULL !== '1' ? '[redacted]' : st.observation,
+        })),
+        nextStepId: (state.loop && state.loop.nextStepId) || 1,
+      };
+    }
     // 终态不再需要恢复：抹除 ctx 原文、任务原文、记忆原文与完整结果，只留脱敏版。
     copy.task = null;
     copy.ctx = {
@@ -259,6 +313,11 @@ function publicState(state, entry) {
     provider: state.provider,
     providerSpec: state.providerSpec,
     realMode: state.realMode,
+    mode: state.mode || 'workflow',
+    expert: state.expert || null,
+    skills: state.skills || [],
+    answer: (state.loop && state.loop.answer) || null,
+    loopSteps: (state.loop && state.loop.steps) || [],
     plan: state.plan,
     planSource: state.planSource || 'default',
     verification: state.verification || null,
@@ -292,6 +351,11 @@ function buildRecord(state) {
     drafts: ctx.drafts || null,
     ranked: ctx.ranked || null,
     filled: ctx.filled || null,
+    mode: state.mode || 'workflow',
+    expert: state.expert || null,
+    skills: state.skills || [],
+    answer: (state.loop && state.loop.answer) || null,
+    loopSteps: (state.loop && state.loop.steps) || [],
     auto_sent: false,
     trace: state.trace,
     error: state.error,
@@ -412,6 +476,222 @@ async function execute(state, provider, opts = {}) {
     emit(state.runId, { type: 'status', state: publicState(state, entry) });
   }
 
+
+  function retrieveMemory() {
+    try {
+      const hits = memoryStore.search(state.task || ctx.snapshot || '', {
+        tags: options.memoryTags, limit: options.memoryLimit,
+      });
+      ctx.memory = hits.map((m) => ({ id: m.id, kind: m.kind, text: m.text, tags: m.tags }));
+      state.memoryRetrieved = hits.map((m) => m.id);
+      memoryStore.touch(state.memoryRetrieved);
+      log(0, 'memory_retrieved', { count: hits.length, ids: state.memoryRetrieved });
+    } catch (e) {
+      log(0, 'memory_failed', { error: e.message });
+    }
+  }
+
+  // 通用 agent loop 模式：ReAct 工具循环，gate/resume/预算/取消与 workflow 共用。
+  async function executeLoopMode() {
+    const tools = getTools();
+    state.loop = state.loop || { history: null, pending: null, steps: [], answer: null, nextStepId: 1 };
+    const failLoop = (message, code) => {
+      state.error = { message, code, step: state.loop.nextStepId || 1 };
+      log(state.loop.nextStepId || 1, 'failed', { error: message, code });
+      setStatus('failed');
+      return finish(state, entry);
+    };
+    if (!state.goal) return failLoop('loop 模式必须提供 goal', 'GOAL_REQUIRED');
+
+    let expertDef = null;
+    let toolNames;
+    if (state.expert) {
+      expertDef = expertsLib.loadExperts(Object.keys(tools), ctx).experts
+        .find((e) => e.name === state.expert) || null;
+      if (!expertDef) return failLoop('未知专家: ' + state.expert, 'EXPERT_NOT_FOUND');
+      toolNames = expertsLib.expandWhitelist(expertDef.tools, Object.keys(tools))
+        .filter((n) => !/^(jev\.|desktop\.|llm\.|audit\.)/.test(n));
+    } else {
+      toolNames = registry.loopToolNames(tools);
+    }
+
+    const skillTexts = [];
+    for (const name of state.skills || []) {
+      const skill = skillsLib.loadSkill(name, ctx.skillsDirs);
+      if (!skill) return failLoop('未知 skill: ' + name, 'SKILL_NOT_FOUND');
+      skillTexts.push(skillsLib.wrapInstructions(skill).text);
+    }
+
+    if (!state.loop.history) {
+      if (options.memory) retrieveMemory();
+      const memoryLines = (ctx.memory || []).map((m) => `- [${m.kind}] ${m.text}`).join('\n');
+      state.loop.history = [
+        {
+          role: 'system',
+          content: loopEngine.buildSystemPrompt({
+            tools, toolNames,
+            expertPrompt: expertDef ? expertDef.systemPrompt : null,
+            skillTexts, memoryLines: memoryLines || null,
+          }),
+        },
+        { role: 'user', content: '目标：' + state.goal },
+      ];
+      log(0, 'loop_start', {
+        expert: state.expert, skills: state.skills, tools: toolNames,
+        goal: fingerprint(state.goal),
+      });
+      persistState(state);
+    }
+
+    ctx.depth = 0;
+    ctx.sharedUsage = state.usage;
+    ctx.wrapProvider = (p) => wrapProvider(p, state);
+    if (opts.providerFactory) ctx.providerFactory = opts.providerFactory;
+    if (opts.fetchImpl) ctx.fetchImpl = opts.fetchImpl;
+    if (opts.lookupImpl) ctx.lookupImpl = opts.lookupImpl;
+    if (opts.workspaceDir) ctx.workspaceDir = opts.workspaceDir;
+
+    const summarizeLoop = (result, toolName) => {
+      if (/^(fs\.read|skill\.|expert\.|web\.fetch|shell\.run)/.test(toolName)) {
+        let len = 0;
+        try { len = JSON.stringify(result).length; } catch (_) {}
+        return { redacted: true, tool: toolName, resultLength: len };
+      }
+      return summarize(result, toolName);
+    };
+
+    async function executeLoopTool(step, toolName, args) {
+      const tool = tools[toolName];
+      const digest = actionDigest(toolName, args);
+      const stepStart = Date.now();
+      if (state.budget.maxDurationMs
+        && Date.now() - Date.parse(state.startedAt) > state.budget.maxDurationMs) {
+        throw budgetExceededError(`duration 已超 ${state.budget.maxDurationMs}ms`, state);
+      }
+      if (tool.requiresApproval) {
+        const granted = approvals[step];
+        if (granted !== true && granted !== digest) {
+          log(step, 'blocked_by_gate', {
+            tool: toolName, desc: tool.desc, digest,
+            reason: granted ? 'digest_mismatch' : 'awaiting_approval',
+            durationMs: Date.now() - stepStart,
+          });
+          return {
+            blocked: true,
+            pendingAction: {
+              step, tool: toolName, args, desc: tool.desc, digest,
+              reason: granted ? 'digest_mismatch' : 'awaiting_approval',
+            },
+          };
+        }
+        log(step, 'gate_approved', { tool: toolName, digest, via: granted === true ? 'in_process' : 'digest' });
+      }
+      const maxAttempts = tool.idempotent ? state.budget.retry + 1 : 1;
+      let lastErr = null;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const attemptCtrl = new AbortController();
+        const onRunAbort = () => attemptCtrl.abort();
+        if (controller.signal.aborted) attemptCtrl.abort();
+        else controller.signal.addEventListener('abort', onRunAbort, { once: true });
+        const timeoutMs = state.budget.timeoutMs || tool.timeoutMs || 30000;
+        let timedOut = false;
+        const timer = setTimeout(() => { timedOut = true; attemptCtrl.abort(); }, timeoutMs);
+        try {
+          ctx.signal = attemptCtrl.signal;
+          const result = await Promise.race([
+            Promise.resolve().then(() => tool.run(model, args, ctx, { signal: attemptCtrl.signal })),
+            new Promise((_, rej) => {
+              attemptCtrl.signal.addEventListener('abort', () => {
+                const e = new Error(timedOut ? '工具超时' : '运行已取消');
+                e.code = timedOut ? 'TIMEOUT' : 'CANCELLED';
+                e.retryable = timedOut;
+                rej(e);
+              }, { once: true });
+            }),
+          ]);
+          log(step, 'observe', {
+            tool: toolName, digest, result: summarizeLoop(result, toolName),
+            durationMs: Date.now() - stepStart,
+          });
+          state.usage.stepsExecuted += 1;
+          if (!state.completedStepIds.includes(step)) state.completedStepIds.push(step);
+          ctx.observations.push({ step, tool: toolName, ok: true, summary: summarizeLoop(result, toolName) });
+          return { result };
+        } catch (e) {
+          lastErr = e;
+          if (controller.signal.aborted && e.code !== 'TIMEOUT') {
+            lastErr = Object.assign(new Error('运行已取消'), { code: 'CANCELLED', retryable: false });
+          }
+          const willRetry = attempt < maxAttempts && tool.idempotent && isRetryable(lastErr);
+          log(step, willRetry ? 'retry' : 'attempt_failed', {
+            tool: toolName, attempt, error: lastErr.message, code: lastErr.code || null,
+            retryable: isRetryable(lastErr), idempotent: tool.idempotent,
+          });
+          if (!willRetry) break;
+          try { await abortableDelay(50 * attempt, controller.signal); }
+          catch (e2) { lastErr = e2; break; }
+        } finally {
+          clearTimeout(timer);
+          controller.signal.removeEventListener('abort', onRunAbort);
+          ctx.signal = controller.signal;
+        }
+      }
+      ctx.observations.push({ step, tool: toolName, ok: false, error: lastErr.code || lastErr.message });
+      throw lastErr;
+    }
+
+    const result = await loopEngine.runLoop({
+      provider: model,
+      goal: state.goal,
+      tools,
+      toolNames,
+      validateArgs: registry.validateArgs,
+      executeTool: executeLoopTool,
+      history: state.loop.history,
+      steps: state.loop.steps,
+      pending: state.loop.pending,
+      startStepId: state.loop.nextStepId,
+      maxSteps: state.budget.maxSteps,
+      signal: controller.signal,
+      onStep: () => persistState(state),
+    });
+    state.loop.nextStepId = result.nextStepId;
+    if (result.repairAttempts) ctx.repairAttempts = (ctx.repairAttempts || 0) + result.repairAttempts;
+    state.verification = state.verification || { plan: null, result: null };
+
+    if (result.status === 'awaiting_approval') {
+      const pa = result.pendingAction;
+      state.loop.pending = { step: pa.step, tool: pa.tool, args: pa.args, thought: pa.thought || null };
+      state.pendingAction = pa;
+      state.error = pa.reason === 'digest_mismatch'
+        ? { message: '审批绑定的动作与当前动作不一致（参数已变化），请重新批准', code: 'APPROVAL_DIGEST_MISMATCH', step: pa.step }
+        : null;
+      setStatus('awaiting_approval');
+      return finish(state, entry);
+    }
+    state.loop.pending = null;
+    state.pendingAction = null;
+    if (result.status === 'done') {
+      state.loop.answer = result.answer;
+      state.error = null;
+      state.verification.result = { ok: true, errors: [], warnings: [] };
+      log(result.nextStepId, 'done', {
+        mode: 'loop', answer: fingerprint(result.answer),
+        usage: { ...state.usage, repairAttempts: ctx.repairAttempts || 0 },
+      });
+      setStatus('done');
+      return finish(state, entry);
+    }
+    state.error = result.error;
+    state.verification.result = { ok: false, errors: [result.error ? result.error.message : result.status], warnings: [] };
+    log(result.nextStepId, result.status === 'cancelled' ? 'cancelled' : 'failed', {
+      mode: 'loop', error: result.error && result.error.message,
+      code: result.error && result.error.code,
+    });
+    setStatus(result.status === 'cancelled' ? 'cancelled' : 'failed');
+    return finish(state, entry);
+  }
+
   try {
     if (state.planError) {
       state.error = state.planError;
@@ -432,26 +712,16 @@ async function execute(state, provider, opts = {}) {
     state.error = null;
     state.pendingAction = null;
 
+    if (state.mode === 'loop') return await executeLoopMode();
+
     // 阶段三前置：记忆检索（显式开启）→ planner 规划 → 计划静态校验。
     if (state.nextStepIndex === 0 && !state.planned) {
-      if (options.memory) {
-        try {
-          const hits = memoryStore.search(state.task || ctx.snapshot || '', {
-            tags: options.memoryTags, limit: options.memoryLimit,
-          });
-          ctx.memory = hits.map((m) => ({ id: m.id, kind: m.kind, text: m.text, tags: m.tags }));
-          state.memoryRetrieved = hits.map((m) => m.id);
-          memoryStore.touch(state.memoryRetrieved);
-          log(0, 'memory_retrieved', { count: hits.length, ids: state.memoryRetrieved });
-        } catch (e) {
-          log(0, 'memory_failed', { error: e.message });
-        }
-      }
+      if (options.memory) retrieveMemory();
       if (options.planner) {
         try {
           const planned = await planner.planWithModel(model, {
             goal: state.task || ctx.snapshot || '',
-            tools: listTools(),
+            tools: registry.listTools(),
             context: { memory: ctx.memory, observations: ctx.observations },
             signal: controller.signal,
             maxSteps: state.budget.maxSteps,
@@ -504,7 +774,7 @@ async function execute(state, provider, opts = {}) {
 
     while (state.nextStepIndex < state.plan.length) {
       const step = state.plan[state.nextStepIndex];
-      const tool = tools[step.tool];
+      const tool = getTools()[step.tool];
       const stepStart = Date.now();
 
       if (controller.signal.aborted) {
@@ -528,7 +798,7 @@ async function execute(state, provider, opts = {}) {
       }
       // 参数契约校验：执行前报错，不重试、不进 gate。
       try {
-        validateArgs(step.tool, step.args);
+        registry.validateArgs(step.tool, step.args);
       } catch (e) {
         state.error = { message: e.message, code: e.code, step: step.id };
         log(step.id, 'arg_invalid', { tool: step.tool, error: e.message, code: e.code, durationMs: Date.now() - stepStart });
@@ -668,7 +938,7 @@ async function execute(state, provider, opts = {}) {
             const remainingBudget = state.budget.maxSteps - state.completedStepIds.length;
             const replanned = await planner.planWithModel(model, {
               goal: state.task || ctx.snapshot || '',
-              tools: listTools(),
+              tools: registry.listTools(),
               context: {
                 memory: ctx.memory,
                 observations: ctx.observations,
@@ -769,7 +1039,7 @@ async function execute(state, provider, opts = {}) {
     // 结果校验：decision 合法 / drafts 非空 / filled 与候选一致 / 高危无 filled。
     const completedKinds = new Set(state.plan
       .filter((s) => state.completedStepIds.includes(s.id))
-      .map((s) => tools[s.tool] && tools[s.tool].kind).filter(Boolean));
+      .map((s) => getTools()[s.tool] && getTools()[s.tool].kind).filter(Boolean));
     state.verification = state.verification || { plan: null, result: null };
     state.verification.result = verifier.verifyResult(ctx, state.plan, { completedKinds });
     if (!state.verification.result.ok) {
@@ -805,7 +1075,7 @@ function finish(state, entry) {
       const lesson = memoryStore.add({
         kind: 'lesson',
         text: `agent run ${state.status}：意图=${d.intent || '未知'} 危险=${d.danger ?? '-'} `
-          + `计划来源=${state.planSource || 'default'} 完成步=${state.completedStepIds.length}/${state.plan.length}`
+          + `模式=${state.mode || 'workflow'} 计划来源=${state.planSource || 'default'} 完成步=${state.completedStepIds.length}/${state.mode === 'loop' ? (state.loop?.steps?.length || 0) : state.plan.length}`
           + (state.error ? ` 错误=${state.error.code}` : '')
           + (state.escalation ? ' 低置信升级' : ''),
         tags: [d.intent, state.status, state.planSource].filter(Boolean),

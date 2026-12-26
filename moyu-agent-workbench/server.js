@@ -21,7 +21,7 @@ const data = require('./lib/data');
 const profileStore = require('./lib/profile');
 const models = require('./lib/models');
 const agent = require('./lib/agent');
-const jevTools = require('./lib/jev-tools');
+const registry = require('./lib/registry');
 const desktop = require('./lib/desktop');
 const decider = require('./lib/decider');
 const course = require('./lib/course');
@@ -117,10 +117,10 @@ function resolveApprovalActions(body) {
     for (const a of body.actions.slice(0, 50)) {
       const step = a && a.step;
       if (!Number.isInteger(step) || step < 1 || step > 50) continue;
-      if (!jevTools.tools[a.tool]) continue;
+      if (!registry.buildTools()[a.tool]) continue;
       const args = (a.args && typeof a.args === 'object' && !Array.isArray(a.args)) ? a.args : {};
-      try { jevTools.validateArgs(a.tool, args); } catch (_) { continue; }
-      out[step] = jevTools.actionDigest(a.tool, args);
+      try { registry.validateArgs(a.tool, args); } catch (_) { continue; }
+      out[step] = registry.actionDigest(a.tool, args);
     }
     return out;
   }
@@ -130,7 +130,7 @@ function resolveApprovalActions(body) {
   const plan = agent.defaultPlan(String(body.task || '').slice(0, 4000), body.realMode === true);
   for (const stepId of steps) {
     const step = plan.find((x) => x.id === stepId);
-    if (step) out[stepId] = jevTools.actionDigest(step.tool, step.args);
+    if (step) out[stepId] = registry.actionDigest(step.tool, step.args);
   }
   return out;
 }
@@ -182,6 +182,33 @@ function agentOptionsFromBody(body) {
   if (body.confidenceThreshold !== undefined) out.confidenceThreshold = Number(body.confidenceThreshold);
   if (Array.isArray(body.memoryTags)) out.memoryTags = body.memoryTags.slice(0, 10).map(String);
   if (body.memoryLimit !== undefined) out.memoryLimit = Number(body.memoryLimit);
+  // 通用 agent 模式：mode/goal/expert/skills 白名单校验，未知专家/skill 直接 400。
+  if (body.mode !== undefined) {
+    if (!['workflow', 'loop'].includes(body.mode)) {
+      const e = new Error('mode 必须是 workflow 或 loop'); e.statusCode = 400; throw e;
+    }
+    out.mode = body.mode;
+  }
+  if (body.goal !== undefined) out.goal = String(body.goal).slice(0, 4000);
+  if (body.expert !== undefined && body.expert !== null && body.expert !== '') {
+    const names = registry.describeExperts().experts.map((e) => e.name);
+    if (!names.includes(body.expert)) {
+      const e = new Error(`未知专家: ${body.expert}。可用: ${names.join(', ')}`); e.statusCode = 400; throw e;
+    }
+    out.expert = body.expert;
+  }
+  if (body.skills !== undefined) {
+    if (!Array.isArray(body.skills)) {
+      const e = new Error('skills 必须是数组'); e.statusCode = 400; throw e;
+    }
+    const names = registry.describeSkills().skills.map((x) => x.name);
+    out.skills = body.skills.slice(0, 10).map(String);
+    for (const name of out.skills) {
+      if (!names.includes(name)) {
+        const e = new Error(`未知 skill: ${name}。可用: ${names.join(', ') || '(无)'}`); e.statusCode = 400; throw e;
+      }
+    }
+  }
   if (body.budget && typeof body.budget === 'object' && !Array.isArray(body.budget)) {
     out.budget = {
       maxSteps: body.budget.maxSteps,
@@ -389,7 +416,7 @@ function handleApi(req, res, url) {
       keyReady: m.id === 'mock' ? true : Boolean(process.env[m.env]),
     })));
   }
-  if (p === '/api/tools' && method === 'GET') return send(res, 200, jevTools.listTools());
+  if (p === '/api/tools' && method === 'GET') return send(res, 200, registry.listTools());
   if (p === '/api/desktop' && method === 'GET') return send(res, 200, desktop.capabilities());
   if (p === '/api/decider' && method === 'GET') return send(res, 200, decider.describe());
 
@@ -640,6 +667,11 @@ function handleApi(req, res, url) {
       .catch((e) => send(res, e.statusCode || 400, { error: e.message, code: e.code }));
   }
 
+  // ---------- 通用 agent 注册表：全部工具契约 / 专家 / skill ----------
+  if (p === '/api/agent/tools' && method === 'GET') return send(res, 200, { tools: registry.listTools() });
+  if (p === '/api/agent/experts' && method === 'GET') return send(res, 200, registry.describeExperts());
+  if (p === '/api/agent/skills' && method === 'GET') return send(res, 200, registry.describeSkills());
+
   // ---------- Agent 长期记忆（本地 JSON，默认不注入上下文） ----------
   if (p === '/api/agent/memory/meta' && method === 'GET') return send(res, 200, memoryStore.describe());
   if (p === '/api/agent/memory' && method === 'GET') {
@@ -699,6 +731,7 @@ function handleApi(req, res, url) {
           timeoutMs: body.timeoutMs,
           runId: body.runId,
           providerSpec,
+          providerFactory: (preset) => buildProvider({ preset }).provider,
           ...agentOptionsFromBody(body),
         });
         return send(res, 200, record);
@@ -722,6 +755,7 @@ function handleApi(req, res, url) {
           timeoutMs: body.timeoutMs,
           runId: body.runId,
           providerSpec,
+          providerFactory: (preset) => buildProvider({ preset }).provider,
           ...agentOptionsFromBody(body),
         });
         return send(res, 202, state);
@@ -767,7 +801,7 @@ function handleApi(req, res, url) {
           // provider 按请求体或落盘 providerSpec 重建（key 仍只从环境变量取）。
           const spec = body.preset ? body : { ...(current.providerSpec || {}), preset: (current.providerSpec || {}).preset || 'mock' };
           const { provider } = buildProvider(spec);
-          const state = agent.resumeRun(provider, runId, { approvals: approvalsObj, ...agentOptionsFromBody(body) });
+          const state = agent.resumeRun(provider, runId, { approvals: approvalsObj, providerFactory: (preset) => buildProvider({ preset }).provider, ...agentOptionsFromBody(body) });
           return send(res, 202, state);
         } catch (e) {
           const code = e.code === 'RUN_NOT_FOUND' ? 404 : e.code === 'RUN_NOT_RESUMABLE' || e.code === 'RUN_BUSY' ? 409 : (e.statusCode || 400);

@@ -1119,7 +1119,10 @@ async function watchRun(runId, wrap) {
     try { st = await get('/api/agent/runs/' + encodeURIComponent(runId) + '/state'); }
     catch (e) { progress.textContent = '状态读取失败：' + e.message; return null; }
     const doneSteps = (st.completedStepIds || []).join(',') || '无';
-    progress.textContent = `状态 ${st.status} · 已完成步骤 ${doneSteps} · trace ${st.trace?.length || 0} 条`;
+    const loopInfo = st.mode === 'loop'
+      ? ' · ' + (st.loopSteps || []).map((x) => `${x.step}.${x.tool}${x.ok ? '✓' : '✗'}`).join(' ')
+      : '';
+    progress.textContent = `状态 ${st.status} · 已完成步骤 ${doneSteps} · trace ${st.trace?.length || 0} 条${loopInfo}`;
     actions.innerHTML = '';
     if (['done', 'failed', 'cancelled'].includes(st.status)) {
       const record = st.result || await get('/api/agent/runs/' + encodeURIComponent(runId)).catch(() => null);
@@ -1191,6 +1194,22 @@ function addAgentMessage(r, scroll = true) {
     bubble.appendChild(box);
   }
 
+  if (r.mode === 'loop') {
+    if (r.answer) bubble.appendChild(el('div', 'filled', esc(r.answer)));
+    if (r.loopSteps?.length) {
+      const box = el('div', 'drafts');
+      r.loopSteps.forEach((st) => {
+        box.appendChild(el('div', 'draft',
+          `<span>${st.step}. ${esc(st.tool)}${st.ok ? ' ✓' : ' ✗'}`
+          + (st.thought ? `<br><span class="muted small">思考：${esc(st.thought)}</span>` : '')
+          + (st.observation ? `<br><span class="muted small">观察：${esc(String(st.observation).slice(0, 300))}</span>` : '')
+          + '</span>'));
+      });
+      bubble.appendChild(el('div', '', 'Agent 步骤：'));
+      bubble.appendChild(box);
+    }
+  }
+
   if (r.filled) bubble.appendChild(el('div', 'filled', `✓ 已填入输入框：「${esc(r.filled)}」— 未自动发送`));
   else if (r.decision?.best_action === 'ask_human') bubble.appendChild(el('div', 'warnbox', '⚠ 检测到高危内容，已升级人工处理，不填不发送。'));
 
@@ -1199,7 +1218,9 @@ function addAgentMessage(r, scroll = true) {
   (r.trace || []).forEach((t) => trace.appendChild(el('div', 'trace-row', `<span class="n">${t.step}</span><span class="e">${esc(t.event)}</span><span>${esc(t.tool || t.reason || t.error || '')}</span>`)));
   traceBtn.onclick = () => { trace.classList.toggle('open'); traceBtn.textContent = (trace.classList.contains('open') ? '▾' : '▸') + ` 执行轨迹（${r.trace?.length || 0} 步）`; };
   bubble.appendChild(traceBtn); bubble.appendChild(trace);
-  bubble.appendChild(el('div', 'reply-note', `状态 ${esc(r.status)} · fill-only，发送权在你`));
+  bubble.appendChild(el('div', 'reply-note', r.mode === 'loop'
+    ? `状态 ${esc(r.status)} · 通用 Agent${r.expert ? ' · 专家 ' + esc(r.expert) : ''} · 副作用步经审批执行`
+    : `状态 ${esc(r.status)} · fill-only，发送权在你`));
 
   wrap.appendChild(bubble); m.appendChild(wrap); if (scroll) scrollBottom();
 }
@@ -1238,13 +1259,16 @@ async function send() {
   try {
     // auto-approve 开启时先申请一次性审批凭证（绑定默认计划动作 digest）；
     // 关闭时 gate 停在 awaiting_approval，可在气泡里批准具体动作续跑。
+    const modeOpts = agentModeOptions();
     let approvalsPayload = {};
-    if (approve) {
+    if (approve && modeOpts.mode !== 'loop') {
       const grant = await post('/api/agent/approval', { steps: [3, 5], task: text, realMode });
       approvalsPayload = { approvalToken: grant.token };
     }
     const st = await post('/api/agent/runs', {
       preset, task: text,
+      ...modeOpts,
+      goal: modeOpts.mode === 'loop' ? text : undefined,
       model: $('#model-id').value.trim() || undefined,
       baseUrl: preset === 'custom' ? ($('#base-url').value.trim() || undefined) : undefined,
       realMode,
@@ -1745,6 +1769,40 @@ async function renderChaoxing() {
   });
 }
 
+
+// ---------- 通用 agent 注册表（专家下拉 / skill 多选） ----------
+async function loadAgentRegistry() {
+  const expertSel = $('#agent-expert');
+  const skillsBox = $('#agent-skills-list');
+  try {
+    const [experts, skills] = await Promise.all([
+      get('/api/agent/experts'), get('/api/agent/skills'),
+    ]);
+    if (expertSel) {
+      expertSel.innerHTML = '<option value="">无（主 agent）</option>'
+        + (experts.experts || []).map((e) =>
+          `<option value="${esc(e.name)}">${esc(e.name)} · ${esc(e.description)}</option>`).join('');
+    }
+    if (skillsBox) {
+      skillsBox.innerHTML = (skills.skills || []).length
+        ? skills.skills.map((sk) =>
+          `<label class="skill-check" title="${esc(sk.description)}"><input type="checkbox" class="agent-skill" value="${esc(sk.name)}" /> ${esc(sk.name)}</label>`).join(' ')
+        : '暂无 skill（把 SKILL.md 放进 skills/ 目录）';
+    }
+  } catch (e) {
+    if (skillsBox) skillsBox.textContent = '注册表加载失败：' + e.message;
+  }
+}
+function agentModeOptions() {
+  const mode = $('#agent-mode')?.value === 'loop' ? 'loop' : 'workflow';
+  if (mode !== 'loop') return { mode };
+  return {
+    mode,
+    expert: $('#agent-expert')?.value || undefined,
+    skills: $$('.agent-skill').filter((c) => c.checked).map((c) => c.value),
+  };
+}
+
 // ---------- 长期记忆面板（列表 / 添加 / 删除） ----------
 const MEMORY_KIND_LABEL = { preference: '偏好', fact: '事实', lesson: '经验' };
 async function loadMemory() {
@@ -1793,6 +1851,7 @@ function bindMemoryPanel() {
 async function boot() {
   renderNav();
   bindMemoryPanel();
+  loadAgentRegistry();
 
   $('#new-chat').onclick = () => {
     switchSection('jev_reply');

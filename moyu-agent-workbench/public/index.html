@@ -72,11 +72,27 @@
         <div class="composer-inner">
           <!-- 真实桌面已从顶部主界面降级到此处：可选 / 实验性，默认关闭 -->
           <details class="enhance-panel" id="enhance-panel">
-            <summary>增强选项 · 可选 / 实验性：真实桌面剪贴板桥接 · Planner · 长期记忆</summary>
+            <summary>增强选项 · 通用 Agent 模式 / 专家 / Skill · 真实桌面剪贴板桥接 · Planner · 长期记忆</summary>
             <div class="enhance-body">
               <div class="enhance-note">如需与真实聊天窗口联动，可开启剪贴板桥接；当前环境不支持读屏与自动发送。</div>
               <label class="desktop-toggle"><input type="checkbox" id="real-mode" /> 启用剪贴板桥接（真实桌面 · 实验性，默认关闭）</label>
               <label class="clipboard-hint" id="clipboard-hint" style="display:none">已开启：请先复制对方消息，回复将写入剪贴板，由你自行粘贴发送。</label>
+              <div class="agent-mode-row">
+                <label>运行模式
+                  <select id="agent-mode" aria-label="运行模式">
+                    <option value="workflow" selected>工作流（jev 回复链）</option>
+                    <option value="loop">通用 Agent（工具循环）</option>
+                  </select>
+                </label>
+                <label>专家
+                  <select id="agent-expert" aria-label="专家"><option value="">无（主 agent）</option></select>
+                </label>
+              </div>
+              <div class="agent-skills">
+                <span class="muted small">预载 Skill（通用 Agent 模式）：</span>
+                <span id="agent-skills-list" class="muted small">加载中…</span>
+              </div>
+              <div class="enhance-note">通用 Agent 可调用工作区文件 / shell / 网页 / skill / 专家子 agent；写入与命令执行仍需逐个批准。</div>
               <label class="desktop-toggle"><input type="checkbox" id="opt-planner" /> Planner 规划（模型选工具组计划，副作用步仍需审批）</label>
               <label class="desktop-toggle"><input type="checkbox" id="opt-memory" /> 注入相关记忆（偏好/事实/经验）</label>
               <label class="desktop-toggle"><input type="checkbox" id="opt-remember" /> 运行后沉淀经验（脱敏 lesson）</label>

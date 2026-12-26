@@ -1146,3 +1146,9 @@ pre.json {
 .cx-score { width: 76px; flex: none; min-height: 36px; padding: 6px 8px; }
 .cx-h { margin: 4px 2px 12px; font-size: 15px; }
 .cx-io { width: 100%; font-family: var(--mono); font-size: 12px; }
+
+/* 通用 agent 模式切换 / 专家 / skill 多选 */
+.agent-mode-row { display: flex; gap: 16px; flex-wrap: wrap; margin: 6px 0; }
+.agent-mode-row label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.agent-skills { margin: 6px 0; font-size: 13px; }
+.skill-check { margin-right: 10px; white-space: nowrap; }
