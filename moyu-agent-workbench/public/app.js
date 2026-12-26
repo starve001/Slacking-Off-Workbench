@@ -1248,6 +1248,9 @@ async function send() {
       model: $('#model-id').value.trim() || undefined,
       baseUrl: preset === 'custom' ? ($('#base-url').value.trim() || undefined) : undefined,
       realMode,
+      planner: $('#opt-planner')?.checked === true,
+      memory: $('#opt-memory')?.checked === true,
+      remember: $('#opt-remember')?.checked === true,
       ...approvalsPayload,
     });
     state.currentRun = st.runId;
@@ -1742,8 +1745,54 @@ async function renderChaoxing() {
   });
 }
 
+// ---------- 长期记忆面板（列表 / 添加 / 删除） ----------
+const MEMORY_KIND_LABEL = { preference: '偏好', fact: '事实', lesson: '经验' };
+async function loadMemory() {
+  const box = $('#memory-list');
+  if (!box) return;
+  try {
+    const { items } = await get('/api/agent/memory?limit=50');
+    box.innerHTML = '';
+    if (!items.length) { box.appendChild(el('div', 'muted small', '暂无记忆，添加一条偏好试试')); return; }
+    items.forEach((m) => {
+      const row = el('div', 'memory-item');
+      row.innerHTML = `<span class="badge">${esc(MEMORY_KIND_LABEL[m.kind] || m.kind)}</span>`
+        + `<span class="memory-text">${esc(m.text)}</span>`
+        + (m.tags?.length ? `<span class="muted small">${esc(m.tags.join(','))}</span>` : '')
+        + `<button class="del-run" title="删除此记忆" data-id="${esc(m.id)}">×</button>`;
+      row.querySelector('.del-run').onclick = async () => {
+        try { await api('/api/agent/memory/' + encodeURIComponent(m.id), { method: 'DELETE' }); loadMemory(); } catch (_) {}
+      };
+      box.appendChild(row);
+    });
+  } catch (e) {
+    box.innerHTML = `<div class="muted small">记忆加载失败：${esc(e.message)}</div>`;
+  }
+}
+function bindMemoryPanel() {
+  const btn = $('#memory-add-btn');
+  if (!btn) return;
+  btn.onclick = async () => {
+    const text = $('#memory-text').value.trim();
+    if (!text) return;
+    btn.disabled = true;
+    try {
+      await post('/api/agent/memory', {
+        kind: $('#memory-kind').value,
+        text,
+        tags: $('#memory-tags').value.split(/[,，]/).map((s) => s.trim()).filter(Boolean),
+      });
+      $('#memory-text').value = ''; $('#memory-tags').value = '';
+      loadMemory();
+    } catch (e) { alert('添加记忆失败：' + e.message); }
+    btn.disabled = false;
+  };
+  loadMemory();
+}
+
 async function boot() {
   renderNav();
+  bindMemoryPanel();
 
   $('#new-chat').onclick = () => {
     switchSection('jev_reply');

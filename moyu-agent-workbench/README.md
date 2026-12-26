@@ -9,7 +9,7 @@
 - ✅ **找羊毛**：只读巡查好价/羊毛/AI 额度（V2EX 优惠信息官方 API、爱Q生活网公开列表、什么值得买全部好价），关注关键词命中优先、新鲜度过滤、同款去重、价值打分排序；不登录、不下单、不领券
 - ✅ **课程表**：周视图、单双周、当前/下节课、冲突检测、连续空闲窗口、ICS 日历导入导出、今日摘要与上课提醒（纯本地，不登录教务系统）
 - ✅ 可替换大模型：9 个预设（腾讯混元 Hy4/智谱/硅基流动/火山方舟/通义/DeepSeek/Kimi/自定义/mock），均 OpenAI 兼容
-- ✅ jev 场景闭环：决策→起草→排序→fill-only 填入→审计，含工具契约、动作级审批、安全重试、异步 run/resume（agent framework v2）
+- ✅ jev 场景闭环：决策→起草→排序→fill-only 填入→审计，含工具契约、动作级审批、安全重试、异步 run/resume、planner/verifier/预算/低置信升级/长期记忆（agent framework v3）
 - ✅ 真实桌面模式：剪贴板读写（Windows），读对方消息 → 写回复到剪贴板，fill-only
 - ❌ 不自动发送消息、不碰支付、不接真实聊天软件；屏幕读取因安全策略禁用
 - ❌ 不登录教务系统、不爬取、不代抢课；课程表数据只存本机
@@ -27,10 +27,11 @@ npm start
 
 自定义端口：`MOYU_PORT=3081 node server.js`
 
-运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 159 项）：
+运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 180 项）：
 
 ```bash
 npm test
+npm run eval   # 任务级 eval（10 例，mock 离线跑完整 run；不进 npm test）
 ```
 
 测试在独立端口拉起真实 server 子进程，覆盖访问控制、审批凭证、方案数据与计划生成，结束后自动清理，无需手动启动服务。
@@ -62,11 +63,13 @@ npm test
 | POST | `/api/plan` | `{sectionId, task}` → 模拟计划与审批 gate |
 | GET | `/api/models` `/api/tools` | 模型预设（含 key 就绪状态）/ 工具注册表 |
 | DELETE | `/api/agent/runs/:id` `/api/agent/runs` | 删除单条 / 清空全部会话 |
-| POST | `/api/agent/run` | `{preset, task, approvalToken, ...}` → 同步兼容入口，落盘轨迹 |
+| POST | `/api/agent/run` | `{preset, task, approvalToken, planner?, memory?, remember?, budget?, ...}` → 同步兼容入口，落盘轨迹 |
 | POST | `/api/agent/runs` | 异步创建 run，202 返回状态；进度走 state 轮询或 SSE |
 | GET | `/api/agent/runs/:id/state` / `/events` | 状态机快照 / SSE 事件流（回放 trace + 增量） |
 | POST | `/api/agent/runs/:id/resume` / `/cancel` | 批准待批动作后从拦截步续跑 / 取消运行 |
 | POST | `/api/agent/approval` | `{actions:[{step,tool,args}]}` 或旧 `{steps,task,realMode}` → 一次性 token，绑定动作 digest |
+| GET/POST/DELETE | `/api/agent/memory[/:id]` | 长期记忆增删查（`?q=` 关键词检索、`?kind=` 过滤）；本地 `runs/memory.json` |
+| GET | `/api/agent/memory/meta` | 记忆库存储/容量/TTL 说明 |
 | GET | `/api/agent/runs` `/api/agent/runs/:id` | 历史运行 / 单次轨迹 |
 | GET | `/api/projects/search?q=` | 全部开源选型，可过滤 |
 | GET | `/api/timetable/meta` | 星期/节次/周次语法/边界说明 |
@@ -144,7 +147,19 @@ node server.js
 - **异步 run**：`POST /api/agent/runs` 立即 202，后台执行；状态机 `queued/running/awaiting_approval/done/failed/cancelled` 落盘 `runs/<id>.state.json`（原子写、0600）。`GET .../state` 轮询、`GET .../events` SSE（回放+增量，断开清理监听）、`POST .../cancel` 取消。
 - **Resume**：gate 拦截保存 plan/ctx/已完成步/trace；批准待批动作（digest）后 `POST .../resume` 从拦截步继续，不重跑已完成步。恢复状态含 ctx 原文（snapshot/drafts），仅本地 0600 + TTL 清理；终态后 ctx 原文抹除。
 - **落盘脱敏**：`runs/<id>.trace.json` 中 drafts/ranked/filled 默认 `[redacted]`（`MOYU_AUDIT_FULL=1` 才落明文）；`run()` 返回值与进程内 `state.result` 保留完整内容供前端展示，重启后读到的是脱敏版。每步 trace 含 `durationMs`，record 含 `startedAt/finishedAt/budget`。
-- **后续路线（本轮未做）**：planner（模型选工具/改计划 + verifier + 步数/token 预算）、长期记忆与上下文窗口管理、任务级 eval 集。地基（契约/审批/异步）先行，planner 不放大风险。
+- **后续路线（v2 时）**：planner/verifier/预算、长期记忆、任务级 eval——已在 v3 落地，见下。
+
+### Agent 框架 v3（planner / verifier / 预算 / 记忆 / eval）
+
+三阶段全部完成。v3 能力均为**显式选项**，不传时行为与 v2 一致（默认固定安全链）：
+
+- **Planner**（`lib/planner.js`）：`planner:true` 时模型从工具契约中选工具组计划，输出结构化 JSON `{steps, rationale}`；服务端硬校验（工具存在、args 合 schema、步数 ≤ 预算、需审批的副作用步自动 gate，步骤 id 服务端重编）。规划失败直接 `failed`、不降级 mock；`plannerFallback:'default'` 才回退默认计划并标注 `planSource:'planner_fallback_default'`。每步结果摘要进 `ctx.observations`（脱敏）；`replanOnFailure:true` 时非副作用、非决策步失败可重规划剩余计划一次，新计划副作用步 digest 变化自然触发 gate 重新批准。决策步失败永不重规划绕过（禁降级红线）。
+- **Verifier**（`lib/verifier.js`）：计划执行前静态校验（顺序依赖：fill 须在 draft/rank 后、rank 须在 draft 后、audit 应在最后、需审批步必须 gate）；planner 计划与 `verify:true` 时强制，默认/自定义计划只记录 warnings。执行后结果校验（decision 合法、drafts 非空、filled 与候选一致、高危无 filled）写入 `record.verification`，不通过 `failed`（高危 filled 转 `awaiting_approval`）。
+- **预算**：`budget:{maxSteps, maxDurationMs, maxModelCalls}`，引擎包装 `provider.chat` 计数（planner/decider/draft/修复全计入；anyjev 不走 chat 不计数），超限 `failed` + `BUDGET_EXCEEDED`，`record.usage` 记录 stepsExecuted/modelCalls/repairAttempts/durationMs。
+- **结构化输出修复**（`lib/structured.js`）：decider/draft/planner 解析失败时把错误与原文片段回喂模型修复一次，仍失败报错/转人工；mock provider 不触发。`repairAttempts` 进 decision 与 usage。
+- **低置信升级**：决策 `confidence` 低于阈值（默认 0.5，`confidenceThreshold` 可配，0 关闭）标记 `needsHuman`，后续副作用步强制 gate 再次确认——初始 run 携带的批准不算复核，resume 批准该动作 digest 后才续跑。规则层高危检测与模型结果取更保守者（danger 取大、任一 ask_human 即 ask_human）。
+- **长期记忆**（`lib/memory.js`）：`runs/memory.json`（gitignored、0600、原子写），条目 `{kind: preference|fact|lesson, text, tags, uses, lastUsedAt}`，容量上限（默认 500）+ TTL（默认 180 天）清理。`memory:true` 时按任务/标签关键词检索 top-k 注入 planner 与 draft 上下文；`remember:true` 时终态沉淀一条脱敏 lesson（只含状态/意图/错误码，不含原文）。前端增强选项内有记忆面板（列表/添加/删除）与 planner/记忆开关。API：`GET/POST/DELETE /api/agent/memory[/:id]`。
+- **任务级 eval**（`eval/cases.json` + `eval/run.js`）：10 例（正常草稿、高危转人工、低置信升级、工具失败不降级、审批 digest 不符、预算超限、planner 非法/正常、记忆注入、结构化修复），mock/fake provider 离线跑完整 run 并断言，`npm run eval` 输出通过率；不进 `npm test`，CI 可单独加一步。
 
 落地设计见 `../designs/摸鱼Agent-四版块落地-harness-design-v2.md`。P0 已完成：
 
@@ -221,7 +236,13 @@ moyu-agent-workbench/
   lib/data.js             # v0.2 方案结构化数据
   lib/profile.js          # 档案读写 + 脱敏清洗 + 占位检测
   lib/models.js           # 可替换大模型适配层（9 预设含 mock，OpenAI 兼容）
-  lib/agent.js            # agent 执行引擎 v2（契约门禁/digest 审批/安全重试/异步状态机/resume）
+  lib/agent.js            # agent 执行引擎 v3（契约门禁/digest 审批/异步状态机/planner/预算/升级）
+  lib/planner.js          # planner：模型选工具组计划 + 硬校验 + 失败重规划
+  lib/verifier.js         # 计划静态校验 + 结果校验
+  lib/memory.js           # 本地长期记忆（preference/fact/lesson，关键词检索）
+  lib/structured.js       # 结构化输出解析 + 一次修复
+  eval/cases.json         # 任务级 eval 用例集（npm run eval）
+  eval/run.js             # eval runner（mock 离线断言通过率）
   lib/jev-tools.js        # 工具契约注册表（schema/risk/幂等/审批/超时元数据）
   lib/jev-tools.js        # jev 男女朋友场景工具集（fill-only）
   lib/decider.js          # 可插拔决策器（mock/llm/anyjev）
@@ -245,6 +266,7 @@ moyu-agent-workbench/
   runs/                   # 运行轨迹与审计日志（默认脱敏 + 保留期清理）
   test/core.test.js       # 核心逻辑单测（extractJson/清洗/门禁/脱敏）
   test/agent-v2.test.js   # agent v2（契约/digest/重试/取消/异步/resume/SSE）
+  test/agent-v3.test.js   # agent v3（planner/verifier/预算/修复/低置信/记忆/重规划）
   test/http.test.js       # HTTP 集成测试（访问控制/审批凭证/方案数据）
   test/p0.test.js         # P0 专项（决策器/两道询问门禁）
   test/p1.test.js         # P1 专项（平台识别/进度机/验证码/核验三态）

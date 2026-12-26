@@ -198,6 +198,22 @@ async function mockChat(messages, opts = {}) {
   }
   const last = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
   const sys = messages.find((m) => m.role === 'system')?.content || '';
+  // 规划型调用（planner）：返回与默认安全链等价的结构化计划
+  if (/planner|规划器/.test(sys)) {
+    return {
+      content: JSON.stringify({
+        steps: [
+          { tool: 'jev.snapshot', args: {}, desc: '读取会话快照' },
+          { tool: 'jev.decide', args: {}, desc: '判意图/危险/是否回复' },
+          { tool: 'llm.draft', args: {}, desc: '起草 3 条候选（需审批）' },
+          { tool: 'jev.rank', args: {}, desc: '对候选排序' },
+          { tool: 'jev.fill', args: { index: 0 }, desc: 'fill-only 填入输入框（需审批）' },
+          { tool: 'audit.write', args: {}, desc: '写审计日志' },
+        ],
+        rationale: 'mock planner：沿用默认安全链',
+      }), model: 'mock-echo', usage: { total_tokens: 0 },
+    };
+  }
   // 决策型调用：Jev 风格分类/打分
   if (/jev_decide|意图|危险等级/.test(sys) || /jev_decide/.test(last)) {
     const danger = /转账|借钱|红包|验证码|密码/.test(last) ? 8 : 3;
