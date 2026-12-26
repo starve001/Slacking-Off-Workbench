@@ -180,6 +180,7 @@ const browserPath = browserTools.detectBrowserPath();
 const canRealBrowser = Boolean(browserPath && globalThis.WebSocket);
 test('真实浏览器冒烟：open/snapshot/type/click/screenshot/密码拒绝', {
   skip: canRealBrowser ? false : '本机无 Chrome/Chromium 或 Node 无内置 WebSocket',
+  timeout: 60000, // 防浏览器/子进程异常时整套测试挂起（CI 曾挂 9 分钟）
 }, async () => {
   const page = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -220,12 +221,20 @@ test('真实浏览器冒烟：open/snapshot/type/click/screenshot/密码拒绝',
     const closed = await tools['browser.close'].run(null, {}, ctx, {});
     assert.equal(closed.closed, true);
   } finally {
-    browserTools._resetSession();
+    // 先等 Chrome 进程真正退出再删 profile，否则子进程仍写文件 → ENOTEMPTY
+    await browserTools._resetSession();
     if (prevAllow === undefined) delete process.env.MOYU_BROWSER_ALLOW_LOCAL;
     else process.env.MOYU_BROWSER_ALLOW_LOCAL = prevAllow;
-    if (shotPath) fs.rmSync(shotPath, { force: true });
-    fs.rmSync(profileDir, { recursive: true, force: true });
-    await new Promise((r) => page.close(r));
+    const rmOpts = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
+    try { if (shotPath) fs.rmSync(shotPath, rmOpts); } catch (_) { /* 清理失败不掩盖测试结果 */ }
+    try { fs.rmSync(profileDir, rmOpts); } catch (e) {
+      console.error('profile 清理失败（忽略）：' + e.message);
+    }
+    if (typeof page.closeAllConnections === 'function') page.closeAllConnections();
+    await Promise.race([
+      new Promise((r) => page.close(() => r())),
+      new Promise((r) => setTimeout(r, 3000)),
+    ]);
   }
 });
 

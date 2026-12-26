@@ -222,20 +222,82 @@ class CdpClient {
   }
 
   close() {
-    try { this.ws && this.ws.close(); } catch (_) { /* 已关闭 */ }
+    if (this.ws) {
+      try { this.ws.close(); } catch (_) { /* 已关闭 */ }
+      // 注入实现（ws 库）有 terminate 可强关，防半开连接悬挂句柄
+      try { this.ws.terminate && this.ws.terminate(); } catch (_) {}
+    }
     this._onClose();
   }
 }
 
 // ---------- 会话单例 ----------
 let session = null; // {proc, cdp, sessionId, targetId, elements, browserPath}
+let launching = null; // 并发 ensureSession 只启动一个浏览器，防孤儿进程
 
-function resetSession() {
-  if (session) {
-    try { session.cdp && session.cdp.close(); } catch (_) {}
-    try { session.proc && session.proc.kill(); } catch (_) {}
+function waitForExit(proc, timeoutMs) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), timeoutMs);
+    proc.once('exit', () => { clearTimeout(timer); resolve(true); });
+  });
+}
+
+function signalProcessTree(proc, signal) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+  if (process.platform === 'win32') {
+    if (signal === 'SIGKILL' && proc.pid) {
+      // Windows 无进程组信号：taskkill /T 连子进程一起结束
+      try {
+        spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' }).unref();
+        return;
+      } catch (_) { /* 落到 proc.kill */ }
+    }
+    try { proc.kill(); } catch (_) {}
+    return;
   }
+  // POSIX：spawn 时 detached 建进程组，负 pid 信号覆盖 Chrome 全部子进程
+  try { process.kill(-proc.pid, signal); return; } catch (_) { /* 进程组已不存在 */ }
+  try { proc.kill(signal); } catch (_) {}
+}
+
+/** 真正终止浏览器进程：SIGTERM 进程组 → 等待 → SIGKILL 进程组 → 等待。 */
+async function terminateProcess(proc) {
+  if (!proc) return;
+  if (proc.exitCode === null && proc.signalCode === null) {
+    signalProcessTree(proc, 'SIGTERM');
+    if (!await waitForExit(proc, 2000)) {
+      signalProcessTree(proc, 'SIGKILL');
+      await waitForExit(proc, 2000);
+    }
+  }
+  // 管道句柄不销毁会让 Node 进程无法退出（CI 挂起根源之一）
+  for (const stream of [proc.stdout, proc.stderr, proc.stdin]) {
+    try { stream && stream.destroy(); } catch (_) {}
+  }
+  try { proc.unref(); } catch (_) {}
+}
+
+async function closeSession(s) {
+  if (!s) return;
+  // 先请浏览器优雅退出（刷盘 profile），超时/连接断开则强杀进程组
+  if (s.cdp && !s.cdp.closed) {
+    try { await s.cdp.send('Browser.close', {}, { timeoutMs: 1500 }); } catch (_) { /* ws 随浏览器退出而断开属正常 */ }
+  }
+  try { s.cdp && s.cdp.close(); } catch (_) {}
+  await terminateProcess(s.proc);
+}
+
+/**
+ * 异步清理会话：等 Chrome 进程真正退出后才返回，
+ * 调用方随后删 profile 目录不会撞上 ENOTEMPTY/文件占用。
+ * 旧同步调用点不 await 也不会抛错（清理在后台完成），
+ * 但需要删目录/重启浏览器前必须 await。
+ */
+async function resetSession() {
+  const s = session;
   session = null;
+  await closeSession(s);
 }
 
 async function launchBrowser(ctx) {
@@ -258,39 +320,74 @@ async function launchBrowser(ctx) {
   if (headless) args.push('--headless=new');
   if (process.platform === 'linux' && (process.env.CI || process.getuid?.() === 0)) args.push('--no-sandbox');
   args.push('about:blank');
-  const proc = spawn(browserPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-  const wsUrl = await new Promise((resolve, reject) => {
-    let buf = '';
-    const timer = setTimeout(() => reject(new BrowserError('浏览器启动超时（未等到 DevTools 地址）', 'BROWSER_TIMEOUT')), 20000);
-    proc.stderr.on('data', (chunk) => {
-      buf += chunk.toString('utf8');
-      const m = buf.match(/DevTools listening on (ws:\/\/\S+)/);
-      if (m) { clearTimeout(timer); resolve(m[1]); }
+  // detached（POSIX）：自成进程组，清理时可整组终止 Chrome 子进程；
+  // stdout 不需要，ignore 避免管道写满阻塞/句柄悬挂
+  const proc = spawn(browserPath, args, {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    detached: process.platform !== 'win32',
+  });
+  let cdp = null;
+  try {
+    const wsUrl = await new Promise((resolve, reject) => {
+      let buf = '';
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new BrowserError('浏览器启动超时（未等到 DevTools 地址）', 'BROWSER_TIMEOUT'));
+      }, 20000);
+      const onData = (chunk) => {
+        buf = (buf + chunk.toString('utf8')).slice(-8192);
+        const m = buf.match(/DevTools listening on (ws:\/\/\S+)/);
+        if (m) { cleanup(); resolve(m[1]); }
+      };
+      const onError = (e) => {
+        cleanup();
+        reject(new BrowserError('浏览器启动失败：' + e.message, 'BROWSER_LAUNCH_FAILED'));
+      };
+      const onExit = (code) => {
+        cleanup();
+        reject(new BrowserError(`浏览器启动后退出（code=${code}）：${buf.slice(-300)}`, 'BROWSER_LAUNCH_FAILED'));
+      };
+      function cleanup() {
+        clearTimeout(timer);
+        proc.stderr.removeListener('data', onData);
+        proc.removeListener('error', onError);
+        proc.removeListener('exit', onExit);
+        proc.stderr.resume(); // 继续排空 stderr，防管道写满阻塞浏览器
+      }
+      proc.stderr.on('data', onData);
+      proc.on('error', onError);
+      proc.on('exit', onExit);
     });
-    proc.on('error', (e) => { clearTimeout(timer); reject(new BrowserError('浏览器启动失败：' + e.message, 'BROWSER_LAUNCH_FAILED')); });
-    proc.on('exit', (code) => {
-      clearTimeout(timer);
-      reject(new BrowserError(`浏览器启动后退出（code=${code}）：${buf.slice(-300)}`, 'BROWSER_LAUNCH_FAILED'));
-    });
-  }).catch((e) => { try { proc.kill(); } catch (_) {} throw e; });
 
-  const WebSocketImpl = (ctx && ctx.browserWebSocketImpl)
-    || (process.env.MOYU_BROWSER_WS ? require(process.env.MOYU_BROWSER_WS) : undefined);
-  const cdp = new CdpClient(wsUrl, { WebSocketImpl });
-  await cdp.connect();
-  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
-  const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-  await cdp.send('Page.enable', {}, { sessionId });
-  await cdp.send('Runtime.enable', {}, { sessionId });
-  const s = { proc, cdp, sessionId, targetId, elements: [], browserPath };
-  proc.on('exit', () => { if (session === s) session = null; });
-  return s;
+    const WebSocketImpl = (ctx && ctx.browserWebSocketImpl)
+      || (process.env.MOYU_BROWSER_WS ? require(process.env.MOYU_BROWSER_WS) : undefined);
+    cdp = new CdpClient(wsUrl, { WebSocketImpl });
+    await cdp.connect();
+    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    await cdp.send('Page.enable', {}, { sessionId });
+    await cdp.send('Runtime.enable', {}, { sessionId });
+    const s = { proc, cdp, sessionId, targetId, elements: [], browserPath };
+    proc.on('exit', () => { if (session === s) session = null; });
+    return s;
+  } catch (e) {
+    // 启动任一步失败都彻底回收进程，不留孤儿 Chrome 占 profile
+    if (cdp) { try { cdp.close(); } catch (_) {} }
+    await terminateProcess(proc);
+    throw e;
+  }
 }
 
 async function ensureSession(ctx) {
   if (session && !session.cdp.closed) return session;
-  session = await launchBrowser(ctx);
-  return session;
+  if (!launching) {
+    launching = (async () => {
+      if (session) await resetSession(); // 旧会话已死：等进程退出再用同一 profile 重启
+      session = await launchBrowser(ctx);
+      return session;
+    })().finally(() => { launching = null; });
+  }
+  return launching;
 }
 
 /** 执行浏览器操作；连接已死时清会话重试一次（崩溃恢复）。 */
@@ -299,7 +396,7 @@ async function withSession(ctx, fn) {
     return await fn(await ensureSession(ctx));
   } catch (e) {
     if (e && e.code === 'BROWSER_CLOSED') {
-      resetSession();
+      await resetSession();
       return fn(await ensureSession(ctx));
     }
     throw e;
@@ -508,7 +605,7 @@ const tools = {
     risk: 'write', sideEffect: true, idempotent: true, requiresApproval: false, timeoutMs: 10000,
     async run() {
       const had = Boolean(session);
-      resetSession();
+      await resetSession(); // 等进程真正退出，返回后 profile 可安全清理/复用
       return { closed: true, wasOpen: had };
     },
   },
