@@ -32,6 +32,7 @@ const project = require('./lib/project');
 const projectEval = require('./lib/eval/project.eval');
 const timetable = require('./lib/timetable');
 const timetableEval = require('./lib/eval/timetable.eval');
+const deals = require('./lib/deals');
 
 // 进程级兜底：本地工具应"出错但不崩"，避免单个漏网 async 拒绝导致整个服务退出。
 // 注意：这只是防护网，正常路径仍须在各路由内 try/catch（见 /api/course/create 的教训）。
@@ -502,6 +503,15 @@ function handleApi(req, res, url) {
   if (p === '/api/timetable/eval' && method === 'POST') {
     try { return send(res, 200, timetableEval.evaluate(timetable.read())); }
     catch (e) { return sendTimetableError(res, e); }
+  }
+
+  // ---------- 找羊毛（只读巡查，白名单数据源） ----------
+  if (p === '/api/deals/meta' && method === 'GET') return send(res, 200, deals.describeDeals());
+  if (p === '/api/deals' && method === 'GET') {
+    const query = Object.fromEntries(url.searchParams.entries());
+    return deals.collectDeals({ query })
+      .then((result) => send(res, 200, result))
+      .catch((e) => send(res, e.statusCode || 400, { error: e.message, code: e.code }));
   }
 
   if (p === '/api/agent/approval' && method === 'POST') {

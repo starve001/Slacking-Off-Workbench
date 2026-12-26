@@ -12,6 +12,9 @@ const state = {
   planBusy: false,
   ttWeek: null,
   ttEditing: null,
+  dealsType: '全部',
+  dealsData: null,
+  dealsBusy: false,
 };
 
 /**
@@ -24,6 +27,7 @@ const NAV_SECTIONS = [
   { id: 'course_auto', name: '刷课', icon: '▶', hint: '工作台' },
   { id: 'homework', name: '作业版块', icon: '▤', hint: '母版工作台' },
   { id: 'project_lab', name: '毕设 / 竞赛', icon: '∑', hint: '工作台' },
+  { id: 'deals', name: '找羊毛', icon: '¥', hint: '只读巡查' },
 ];
 
 /** 拥有方案工作台、没有对话功能的版块 id。 */
@@ -84,10 +88,13 @@ async function switchSection(id) {
 
   const isWorkbench = WORKBENCH_IDS.includes(id);
   const isTimetable = id === 'timetable';
-  $('#chat-view').hidden = isWorkbench || isTimetable;
+  const isDeals = id === 'deals';
+  $('#chat-view').hidden = isWorkbench || isTimetable || isDeals;
   $('#workbench-view').hidden = !isWorkbench;
   $('#timetable-view').hidden = !isTimetable;
+  $('#deals-view').hidden = !isDeals;
   if (isTimetable) return renderTimetable();
+  if (isDeals) return renderDeals();
   if (!isWorkbench) return;
 
   const wb = $('#workbench-view');
@@ -1263,6 +1270,141 @@ async function drawerHealth(body) {
   body.innerHTML = `<h2>运行时</h2><div class="d-card"><code>${esc(h.engine.runtime)}</code> · ${esc(h.engine.mode)} · <span class="badge ok">OK</span></div>
     <h2>档案检查</h2><div class="d-card"><div>${esc(h.profile.verdict)}</div><div class="muted small">占位字段：${esc(h.profile.placeholders.join(', ') || '无')}</div></div>
     <h2>版块状态</h2><div class="d-card">${h.sections.map((s) => `<div>${esc(s.name)} — ${esc(s.priority)}</div>`).join('')}</div>`;
+}
+
+// ---------- 找羊毛（只读巡查） ----------
+const DEALS_TYPES = ['全部', '羊毛', 'AI额度', '好价'];
+function dealsSafeUrl(raw) {
+  try {
+    const u = new URL(String(raw || ''));
+    return (u.protocol === 'https:' || u.protocol === 'http:') ? u.toString() : '#';
+  } catch (_) { return '#'; }
+}
+function dealsRelTime(iso) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '时间未知';
+  const mins = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (mins < 60) return mins <= 1 ? '刚刚' : `${mins} 分钟前`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  return `${Math.floor(hours / 24)} 天前`;
+}
+function dealsSourceBadge(s) {
+  if (s.status === 'ok') return `<span class="badge ok">${esc(s.name)} · ${s.itemCount} 条${s.cached ? ' · 缓存' : ''}</span>`;
+  const label = s.status === 'blocked' ? '被拦截' : '抓取失败';
+  return `<span class="badge err" title="${esc(s.error || '')}">${esc(s.name)} · ${label}</span>`;
+}
+function dealsCardHtml(item) {
+  const amount = item.priceText || item.amountText;
+  const hits = (item.matchedKeywords || []).map((k) => `<span class="badge ok">关注：${esc(k)}</span>`).join('');
+  const tags = (item.tags || []).map((t) => `<span class="badge">${esc(t)}</span>`).join('');
+  const dup = item.duplicateCount
+    ? `<span class="badge" title="同款已合并：${esc((item.alsoSeenIn || []).join('、'))}">同款合并 ${item.duplicateCount + 1} 条</span>` : '';
+  return `<article class="deal-card">
+    <div class="deal-top">
+      <span class="badge deal-type">${esc(item.type)}</span>
+      <span class="muted small">${esc(item.source)} · ${esc(dealsRelTime(item.publishedAt))}</span>
+      <span class="deal-score" title="价值分：关注命中 + 价值信号 + 金额量级 + 新鲜度">价值分 ${esc(item.score)}</span>
+    </div>
+    <a class="deal-title" href="${esc(dealsSafeUrl(item.url))}" target="_blank" rel="noopener noreferrer">${esc(item.title)}</a>
+    ${amount ? `<div class="deal-amount">${esc(amount)}</div>` : ''}
+    ${item.summary ? `<p class="deal-summary">${esc(item.summary)}</p>` : ''}
+    <div class="deal-tags">${hits}${tags}${dup}</div>
+    <a class="deal-open" href="${esc(dealsSafeUrl(item.url))}" target="_blank" rel="noopener noreferrer">打开原帖 ↗</a>
+  </article>`;
+}
+async function renderDeals() {
+  const view = $('#deals-view');
+  const savedKeywords = (() => { try { return localStorage.getItem('moyu.deals.keywords') || ''; } catch (_) { return ''; } })();
+  view.innerHTML = `
+    <header class="wb-head">
+      <div class="wb-icon">¥</div>
+      <div class="wb-titles">
+        <div class="wb-name">找羊毛 <span class="badge ok">只读巡查</span></div>
+        <div class="wb-sub">V2EX 优惠信息 · 爱Q生活网 · 什么值得买全部好价 —— 不登录、不下单、不领券，动手的是你自己</div>
+      </div>
+    </header>
+    <div class="wb-scroll">
+      <section class="wb-card">
+        <h3>关注清单</h3>
+        <div class="plan-controls deals-controls">
+          <input id="deals-keywords" class="plan-input" type="text" maxlength="320"
+            placeholder="关注关键词，逗号分隔，如：显卡, 话费, AI额度（命中优先排序）"
+            value="${esc(savedKeywords)}" aria-label="关注关键词" />
+          <select id="deals-max-age" class="head-input deals-select" aria-label="新鲜度窗口">
+            <option value="12">12 小时内</option>
+            <option value="24">24 小时内</option>
+            <option value="72">72 小时内</option>
+            <option value="168" selected>7 天内</option>
+          </select>
+          <button class="btn" id="deals-refresh">刷新巡查</button>
+        </div>
+        <div class="deals-filters" id="deals-filters">
+          ${DEALS_TYPES.map((t) => `<button class="btn ghost deals-chip${state.dealsType === t ? ' on' : ''}" data-type="${esc(t)}">${esc(t)}</button>`).join('')}
+        </div>
+        <div id="deals-sources" class="deals-sources"></div>
+        <div id="deals-notice"></div>
+      </section>
+      <div id="deals-list"><div class="wb-loading muted">正在巡查各源…</div></div>
+      <div class="muted small deals-foot">
+        口径：关注命中优先 → 价值信号打分 → 新鲜度；同款只推一次。源被验证码/风控拦截会明确标注，
+        <b>抓取失败不代表没有好价</b>。产品思路参考
+        <a href="https://github.com/gyf2026/zhao-yang-mao" target="_blank" rel="noopener noreferrer">gyf2026/zhao-yang-mao</a>（MIT），本板块为原生实现。
+      </div>
+    </div>`;
+
+  const load = async (refresh) => {
+    if (state.dealsBusy) return;
+    state.dealsBusy = true;
+    const btn = $('#deals-refresh');
+    if (btn) { btn.disabled = true; btn.textContent = '巡查中…'; }
+    const keywords = $('#deals-keywords').value.trim();
+    try { localStorage.setItem('moyu.deals.keywords', keywords); } catch (_) {}
+    const qs = new URLSearchParams({
+      limit: '30',
+      maxAgeHours: $('#deals-max-age').value,
+      type: state.dealsType,
+    });
+    if (keywords) qs.set('keywords', keywords);
+    if (refresh) qs.set('refresh', '1');
+    try {
+      const data = await get('/api/deals?' + qs.toString());
+      if (state.activeSection !== 'deals') return;
+      state.dealsData = data;
+      $('#deals-sources').innerHTML = (data.sourceStatus || []).map(dealsSourceBadge).join('')
+        + `<span class="muted small">候选 ${data.candidateCount} 条 · 已过滤 ${data.rejected ? data.rejected.count : 0} 条（过期/同款/低信号等）</span>`;
+      $('#deals-notice').innerHTML = data.notice ? `<div class="warnbox" style="margin-top:10px">${esc(data.notice)}</div>` : '';
+      const list = $('#deals-list');
+      if (!data.selected.length) {
+        const anyFailed = (data.sourceStatus || []).some((s) => s.status !== 'ok');
+        list.innerHTML = `<div class="wb-card deals-empty">${anyFailed
+          ? '本轮没有可展示的条目，且有数据源抓取失败/被拦截 —— 这不代表今天没有好价，稍后点「刷新巡查」再试。'
+          : '本轮各源都抓到了，但在当前关注词/类型/新鲜度条件下没有过门槛的条目。可以放宽时间窗口或换个关键词。'}</div>`;
+      } else {
+        list.innerHTML = `<div class="deals-grid">${data.selected.map(dealsCardHtml).join('')}</div>`;
+      }
+    } catch (e) {
+      if (state.activeSection === 'deals') {
+        $('#deals-list').innerHTML = `<div class="warnbox">巡查失败：${esc(e.message)}。这不代表没有好价，请稍后重试。</div>`;
+      }
+    } finally {
+      state.dealsBusy = false;
+      const b = $('#deals-refresh');
+      if (b) { b.disabled = false; b.textContent = '刷新巡查'; }
+    }
+  };
+
+  $('#deals-refresh').onclick = () => load(true);
+  $('#deals-keywords').onkeydown = (e) => { if (e.key === 'Enter') load(false); };
+  $('#deals-max-age').onchange = () => load(false);
+  $$('#deals-filters .deals-chip').forEach((chip) => {
+    chip.onclick = () => {
+      state.dealsType = chip.dataset.type;
+      $$('#deals-filters .deals-chip').forEach((c) => c.classList.toggle('on', c === chip));
+      load(false);
+    };
+  });
+  await load(false);
 }
 
 // ---------- 初始化 ----------

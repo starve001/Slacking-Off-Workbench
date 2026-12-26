@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark" />
-<title>摸鱼Agent工作台 · 课程表 + 四版块</title>
+<title>摸鱼Agent工作台 · 课程表 + 四版块 + 找羊毛</title>
 <!-- Anti-FOUC：在首帧前锁定深色，避免原生控件/滚动条闪白 -->
 <script>try{document.documentElement.style.colorScheme='dark'}catch(e){}</script>
 <link rel="stylesheet" href="/style.css" />
@@ -17,7 +17,7 @@
       <div class="brand-mark">M</div>
       <div class="brand-text">
         <div class="brand-name">摸鱼Agent工作台</div>
-        <div class="brand-sub">课程表 · 四版块 · v<span id="ver">—</span></div>
+        <div class="brand-sub">课程表 · 四版块 · 找羊毛 · v<span id="ver">—</span></div>
       </div>
     </div>
 
@@ -95,6 +95,9 @@
 
     <!-- 视图 C：课程表（真实功能模块，独立周视图，不套方案卡片） -->
     <main class="timetable" id="timetable-view" hidden></main>
+
+    <!-- 视图 D：找羊毛（只读巡查，白名单数据源，不下单不领券） -->
+    <main class="deals" id="deals-view" hidden></main>
   </div>
 
   <!-- 右侧：全局抽屉（选型总表 / 环境档案 / 体检） -->
