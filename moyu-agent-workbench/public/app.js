@@ -7,7 +7,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': 
 
 const state = {
   models: [], runs: [], currentRun: null, drawer: null, busy: false,
-  activeSection: 'jev_reply',
+  activeSection: 'chat',
   detailCache: {},
   planBusy: false,
   ttWeek: null,
@@ -21,11 +21,11 @@ const state = {
 };
 
 /**
- * 四个平级版块的导航定义。此处为前端静态定义，
- * 保证即使后端尚未返回 sections，四个入口也始终同时存在且层级一致。
+ * 工具箱版块的导航定义（前端静态定义，保证入口始终存在）。
+ * 通用 Agent 对话是默认主视图（id 'chat'），不在此列；
+ * 「回复建议」是对话内的回复工作流模式，不再是独立版块入口。
  */
 const NAV_SECTIONS = [
-  { id: 'jev_reply', name: '回复建议', icon: '✦', hint: '对话式' },
   { id: 'timetable', name: '课程表', icon: '▦', hint: '周视图' },
   { id: 'course_auto', name: '刷课', icon: '▶', hint: '工作台' },
   { id: 'homework', name: '作业版块', icon: '▤', hint: '母版工作台' },
@@ -60,8 +60,10 @@ function renderNav() {
   NAV_SECTIONS.forEach((s) => {
     const item = el('button', 'nav-item' + (state.activeSection === s.id ? ' active' : ''));
     item.innerHTML = `<span class="nav-ico">${esc(s.icon)}</span><span class="nav-name">${esc(s.name)}</span><span class="nav-hint">${esc(s.hint)}</span>`;
-    item.title = `切换到「${s.name}」版块`;
-    item.onclick = () => switchSection(s.id);
+    item.title = `打开工具箱「${s.name}」`;
+    item.setAttribute('aria-label', `打开${s.name}`);
+    if (state.activeSection === s.id) item.setAttribute('aria-current', 'page');
+    item.onclick = () => { switchSection(s.id); closeSidebar(); };
     nav.appendChild(item);
   });
 }
@@ -80,12 +82,13 @@ async function getSectionDetail(id) {
 /** 从 URL hash 解析版块 id，便于平级版块深链与独立验证。 */
 function sectionFromHash() {
   const raw = (location.hash || '').replace(/^#/, '');
-  const id = raw.startsWith('section=') ? raw.slice('section='.length) : raw;
-  return NAV_SECTIONS.some((s) => s.id === id) ? id : null;
+  let id = raw.startsWith('section=') ? raw.slice('section='.length) : raw;
+  if (id === 'jev_reply') id = 'chat'; // 旧深链兼容：回复建议已并入对话模式切换
+  return id === 'chat' || NAV_SECTIONS.some((s) => s.id === id) ? id : null;
 }
 
 async function switchSection(id) {
-  if (!NAV_SECTIONS.some((s) => s.id === id)) return;
+  if (id !== 'chat' && !NAV_SECTIONS.some((s) => s.id === id)) return;
   state.activeSection = id;
   if (sectionFromHash() !== id) history.replaceState(null, '', '#' + id);
   renderNav();
@@ -1052,13 +1055,145 @@ function bindTimetable(v) {
   };
 }
 
+
+// ---------- 界面偏好（模式 / 专家 / Skill 持久化，旧数据容错） ----------
+const UI_PREFS_KEY = 'moyu.ui.prefs.v1';
+function loadUiPrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(UI_PREFS_KEY) || 'null');
+    if (!raw || typeof raw !== 'object') return { mode: 'loop', expert: '', skills: [] };
+    return {
+      mode: raw.mode === 'workflow' ? 'workflow' : 'loop',
+      expert: typeof raw.expert === 'string' ? raw.expert : '',
+      skills: Array.isArray(raw.skills) ? raw.skills.filter((x) => typeof x === 'string') : [],
+    };
+  } catch (_) { return { mode: 'loop', expert: '', skills: [] }; }
+}
+function saveUiPrefs() {
+  try {
+    localStorage.setItem(UI_PREFS_KEY, JSON.stringify({
+      mode: $('#agent-mode')?.value === 'workflow' ? 'workflow' : 'loop',
+      expert: $('#agent-expert')?.value || '',
+      skills: $$('.agent-skill').filter((c) => c.checked).map((c) => c.value),
+    }));
+  } catch (_) {}
+}
+
+/** 欢迎区（与 index.html 首屏一致，单点维护文案）。 */
+function welcomeHtml() {
+  return `<div class="welcome" id="welcome">
+    <div class="welcome-logo" aria-hidden="true">M</div>
+    <h1>有什么可以帮你？</h1>
+    <p>我是通用 Agent，可以调用<b>工具、Skill 与专家子 agent</b> 完成任务；读文件与搜索直接执行，<b>写文件与运行命令会先请你批准</b>。</p>
+    <div class="examples">
+      <button class="example" type="button" data-text="读一下 README，总结这个项目的结构和主要功能">读一下 README 总结项目结构</button>
+      <button class="example" type="button" data-expert="math-modeler" data-text="用 math-modeler 专家拆解一道数学建模题：先给建模思路、变量定义和求解步骤">用 math-modeler 专家拆解一道建模题</button>
+      <button class="example" type="button" data-skill="jupyter-lab-report" data-text="加载 jupyter-lab-report skill，帮我规划一份实验报告的结构与步骤">加载 jupyter-lab-report skill 规划实验报告</button>
+    </div>
+  </div>`;
+}
+function bindExamples() {
+  $$('.example').forEach((b) => b.onclick = () => {
+    setMode('loop');
+    if (b.dataset.expert) {
+      const sel = $('#agent-expert');
+      if (sel && [...sel.options].some((o) => o.value === b.dataset.expert)) sel.value = b.dataset.expert;
+    }
+    if (b.dataset.skill) {
+      const box = $$('.agent-skill').find((c) => c.value === b.dataset.skill);
+      if (box) { box.checked = true; syncSkillChips(); }
+    }
+    saveUiPrefs();
+    $('#input').value = b.dataset.text;
+    $('#input').focus();
+  });
+}
+
+/** 模式切换：分段控件 + 输入区文案；专家/Skill 仅通用 Agent 可用。 */
+function setMode(mode) {
+  const m = mode === 'workflow' ? 'workflow' : 'loop';
+  const hidden = $('#agent-mode'); if (hidden) hidden.value = m;
+  $$('.seg-btn').forEach((b) => {
+    const on = b.dataset.mode === m;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  applyModeChrome();
+}
+function applyModeChrome() {
+  const loop = $('#agent-mode')?.value !== 'workflow';
+  const input = $('#input');
+  if (input && !$('#real-mode')?.checked) {
+    input.placeholder = loop
+      ? '描述一个任务…（Enter 发送，Shift+Enter 换行）'
+      : '粘贴对方消息，我来判断风险并起草回复…（Enter 发送）';
+  }
+  const disclaimer = $('#disclaimer');
+  if (disclaimer && !$('#real-mode')?.checked) {
+    disclaimer.textContent = loop
+      ? '通用 Agent · 写文件与运行命令需逐个批准 · 批准绑定具体动作'
+      : '回复工作流 · 只填入输入框、不自动发送 · 高危内容转人工';
+  }
+  const expert = $('#agent-expert'); if (expert) expert.disabled = !loop;
+  const skillsMenu = $('#skills-menu'); if (skillsMenu) skillsMenu.classList.toggle('disabled', !loop);
+  const autoWrap = $('#auto-approve-wrap'); if (autoWrap) autoWrap.hidden = loop;
+}
+function syncSkillChips() {
+  let n = 0;
+  $$('.agent-skill').forEach((c) => {
+    c.closest('.skill-chip')?.classList.toggle('selected', c.checked);
+    if (c.checked) n++;
+  });
+  const badge = $('#skills-count');
+  if (badge) { badge.textContent = String(n); badge.hidden = n === 0; }
+}
+
+// ---------- 窄屏侧栏 ----------
+function openSidebar() {
+  document.body.classList.add('sidebar-open');
+  $('#scrim').hidden = false;
+  $('#sidebar-toggle')?.setAttribute('aria-expanded', 'true');
+}
+function closeSidebar() {
+  document.body.classList.remove('sidebar-open');
+  const scrim = $('#scrim'); if (scrim) scrim.hidden = true;
+  $('#sidebar-toggle')?.setAttribute('aria-expanded', 'false');
+}
+
+// ---------- Loop 步骤卡 / 批准卡 ----------
+function argsSummary(args) {
+  if (!args || typeof args !== 'object' || !Object.keys(args).length) return '';
+  let text;
+  try { text = JSON.stringify(args); } catch (_) { text = String(args); }
+  return text.length > 240 ? text.slice(0, 240) + '…' : text;
+}
+function stepCardHtml(st) {
+  const args = argsSummary(st.args);
+  const obs = st.observation ? String(st.observation) : '';
+  return `<details class="step-card${st.ok ? '' : ' failed'}">
+    <summary><span class="step-no">${esc(st.step)}</span><span class="step-tool">${esc(st.tool)}</span><span class="step-state ${st.ok ? 'ok' : 'err'}">${st.ok ? '完成' : '失败'}</span></summary>
+    <div class="step-body">
+      ${st.thought ? `<div class="step-row"><span class="step-k">思考</span><span>${esc(st.thought)}</span></div>` : ''}
+      ${args ? `<div class="step-row"><span class="step-k">参数</span><code>${esc(args)}</code></div>` : ''}
+      ${obs ? `<div class="step-row"><span class="step-k">观察</span><span class="step-obs">${esc(obs.slice(0, 2000))}${obs.length > 2000 ? '…' : ''}</span></div>` : ''}
+    </div>
+  </details>`;
+}
+function approvalCardHtml(pa) {
+  const args = argsSummary(pa.args);
+  return `<div class="approval-head"><span class="approval-badge">需要批准</span><span class="approval-tool">${esc(pa.tool)}</span></div>
+    ${pa.desc ? `<div class="approval-desc">${esc(pa.desc)}</div>` : ''}
+    ${args ? `<div class="approval-args"><code>${esc(args)}</code></div>` : ''}
+    <div class="approval-meta">步骤 ${esc(pa.step)} · 动作指纹 digest ${esc(String(pa.digest || '').slice(0, 12))}… · 参数变更后批准自动失效</div>`;
+}
+
 // ---------- 会话列表 ----------
 async function loadRuns() {
   state.runs = await get('/api/agent/runs');
   const box = $('#session-list'); box.innerHTML = '';
   if (!state.runs.length) { box.appendChild(el('div', 'side-empty', '暂无会话，发一条消息开始')); return; }
   state.runs.forEach((r) => {
-    const item = el('div', 'session-item' + (state.currentRun === r.runId && state.activeSection === 'jev_reply' ? ' active' : ''));
+    const item = el('div', 'session-item' + (state.currentRun === r.runId && state.activeSection === 'chat' ? ' active' : ''));
     item.innerHTML = `<div class="t">${esc((r.task || '(空任务)').slice(0, 22))}</div><span class="s">${esc(r.status === 'done' ? '完成' : r.status === 'awaiting_approval' ? '待批' : '异常')}</span><button class="del-run" title="删除此会话" data-id="${esc(r.runId)}">×</button>`;
     item.title = r.runId;
     item.onclick = (e) => { if (e.target.closest('.del-run')) return; openRun(r.runId); };
@@ -1084,7 +1219,7 @@ async function loadRuns() {
 }
 
 async function openRun(runId) {
-  if (state.activeSection !== 'jev_reply') switchSection('jev_reply');
+  if (state.activeSection !== 'chat') switchSection('chat');
   const st = await get('/api/agent/runs/' + encodeURIComponent(runId) + '/state').catch(() => null);
   const r = st?.result || await get('/api/agent/runs/' + encodeURIComponent(runId)).catch(() => null);
   if (!r && !st) return;
@@ -1101,29 +1236,29 @@ async function openRun(runId) {
   loadRuns();
 }
 
-/** 异步 run 占位气泡：进度、取消、待批动作批准续跑。 */
+/** 异步 run 占位气泡：步骤卡进度、取消、待批动作批准续跑。 */
 function addRunPlaceholder(runId) {
   const m = $('#messages');
   $('#welcome')?.remove();
   const wrap = el('div', 'msg agent');
-  wrap.innerHTML = `<div class="bubble"><div class="label">摸鱼Agent · ${esc(runId)}</div><div class="run-progress muted">排队中…</div><div class="run-actions"></div></div>`;
+  wrap.innerHTML = `<div class="bubble"><div class="label">摸鱼 Agent · ${esc(runId)}</div><div class="run-status"><span class="spinner" aria-hidden="true"></span><span class="run-progress">排队中…</span></div><div class="run-steps"></div><div class="run-actions"></div></div>`;
   m.appendChild(wrap); scrollBottom();
   return wrap;
 }
 
+const RUN_STATUS_LABEL = {
+  queued: '排队中', running: '运行中', awaiting_approval: '等待批准',
+  done: '完成', failed: '失败', cancelled: '已取消',
+};
 async function watchRun(runId, wrap) {
   const progress = wrap.querySelector('.run-progress');
+  const stepsBox = wrap.querySelector('.run-steps');
   const actions = wrap.querySelector('.run-actions');
+  let lastSig = '';
   for (;;) {
     let st;
     try { st = await get('/api/agent/runs/' + encodeURIComponent(runId) + '/state'); }
     catch (e) { progress.textContent = '状态读取失败：' + e.message; return null; }
-    const doneSteps = (st.completedStepIds || []).join(',') || '无';
-    const loopInfo = st.mode === 'loop'
-      ? ' · ' + (st.loopSteps || []).map((x) => `${x.step}.${x.tool}${x.ok ? '✓' : '✗'}`).join(' ')
-      : '';
-    progress.textContent = `状态 ${st.status} · 已完成步骤 ${doneSteps} · trace ${st.trace?.length || 0} 条${loopInfo}`;
-    actions.innerHTML = '';
     if (['done', 'failed', 'cancelled'].includes(st.status)) {
       const record = st.result || await get('/api/agent/runs/' + encodeURIComponent(runId)).catch(() => null);
       wrap.remove();
@@ -1131,25 +1266,51 @@ async function watchRun(runId, wrap) {
       loadRuns();
       return record;
     }
-    if (st.status === 'awaiting_approval' && st.pendingAction) {
-      const pa = st.pendingAction;
-      const info = el('div', 'warnbox', `待批准动作：步骤 ${pa.step} · ${esc(pa.tool)} · ${esc(pa.desc || '')}（digest ${esc(String(pa.digest).slice(0, 12))}…）`);
-      const approveBtn = el('button', 'btn', '批准此动作并续跑');
-      approveBtn.onclick = async () => {
-        approveBtn.disabled = true;
-        try {
-          const grant = await post('/api/agent/approval', { actions: [{ step: pa.step, tool: pa.tool, args: pa.args }] });
-          await post('/api/agent/runs/' + encodeURIComponent(runId) + '/resume', { approvalToken: grant.token });
-        } catch (e) { progress.textContent = '续跑失败：' + e.message; approveBtn.disabled = false; }
+    // 签名不变不重渲染，避免折叠卡被轮询重置、按钮丢焦点。
+    // workflow gate 的 state 可能不带 pendingAction：从计划里推导下一个未完成的 gate 步。
+    const pending = st.pendingAction || (st.status === 'awaiting_approval'
+      ? (st.plan || []).filter((x) => x.gate && !(st.completedStepIds || []).includes(x.id))
+        .map((x) => ({ step: x.id, tool: x.tool, args: x.args, desc: x.desc, digest: x.digest }))[0]
+      : null);
+    const sig = [st.status, (st.loopSteps || []).length, pending?.digest || '',
+      (st.completedStepIds || []).join(',')].join('|');
+    if (sig !== lastSig) {
+      lastSig = sig;
+      const label = RUN_STATUS_LABEL[st.status] || st.status;
+      progress.textContent = st.mode === 'loop'
+        ? `${label} · 已执行 ${(st.loopSteps || []).length} 步`
+        : `${label} · 已完成步骤 ${(st.completedStepIds || []).join(',') || '无'}`;
+      stepsBox.innerHTML = (st.loopSteps || []).map(stepCardHtml).join('');
+      actions.innerHTML = '';
+      if (st.status === 'awaiting_approval' && pending) {
+        const pa = pending;
+        const card = el('div', 'approval-card');
+        card.setAttribute('role', 'alert');
+        card.innerHTML = approvalCardHtml(pa);
+        const row = el('div', 'approval-actions');
+        const approveBtn = el('button', 'btn', '批准此动作并续跑');
+        approveBtn.setAttribute('aria-label', `批准 ${pa.tool} 并续跑`);
+        approveBtn.onclick = async () => {
+          approveBtn.disabled = true;
+          try {
+            const grant = await post('/api/agent/approval', { actions: [{ step: pa.step, tool: pa.tool, args: pa.args }] });
+            await post('/api/agent/runs/' + encodeURIComponent(runId) + '/resume', { approvalToken: grant.token });
+            lastSig = '';
+          } catch (e) { progress.textContent = '续跑失败：' + e.message; approveBtn.disabled = false; }
+        };
+        row.appendChild(approveBtn);
+        card.appendChild(row);
+        actions.appendChild(card);
+      }
+      const cancelBtn = el('button', 'btn ghost', '取消运行');
+      cancelBtn.setAttribute('aria-label', '取消本次运行');
+      cancelBtn.onclick = async () => {
+        cancelBtn.disabled = true;
+        try { await post('/api/agent/runs/' + encodeURIComponent(runId) + '/cancel', {}); } catch (_) {}
       };
-      actions.appendChild(info); actions.appendChild(approveBtn);
+      actions.appendChild(cancelBtn);
+      scrollBottom();
     }
-    const cancelBtn = el('button', 'btn ghost', '取消运行');
-    cancelBtn.onclick = async () => {
-      cancelBtn.disabled = true;
-      try { await post('/api/agent/runs/' + encodeURIComponent(runId) + '/cancel', {}); } catch (_) {}
-    };
-    actions.appendChild(cancelBtn);
     await new Promise((r) => setTimeout(r, 600));
   }
 }
@@ -1169,7 +1330,7 @@ function addAgentMessage(r, scroll = true) {
   // 透明度：降级时明确标注实际执行模式，避免把 mock 结果误认为 live
   const modeTag = r.provider?.mode || 'mock';
   const deciderTag = r.decider?.backend ? `决策:${r.decider.backend}` : '';
-  bubble.appendChild(el('div', 'label', `摸鱼Agent · ${r.runId} · ${r.provider?.id || 'mock'} / ${r.provider?.model || ''} · ${modeTag}${deciderTag ? ' · ' + deciderTag : ''}`));
+  bubble.appendChild(el('div', 'label', `摸鱼 Agent · ${r.runId} · ${r.provider?.id || 'mock'} / ${r.provider?.model || ''} · ${modeTag}${deciderTag ? ' · ' + deciderTag : ''}`));
 
   if (r.error) {
     bubble.appendChild(el('div', 'warnbox', `执行异常：${esc(r.error.message)}`));
@@ -1195,19 +1356,12 @@ function addAgentMessage(r, scroll = true) {
   }
 
   if (r.mode === 'loop') {
-    if (r.answer) bubble.appendChild(el('div', 'filled', esc(r.answer)));
     if (r.loopSteps?.length) {
-      const box = el('div', 'drafts');
-      r.loopSteps.forEach((st) => {
-        box.appendChild(el('div', 'draft',
-          `<span>${st.step}. ${esc(st.tool)}${st.ok ? ' ✓' : ' ✗'}`
-          + (st.thought ? `<br><span class="muted small">思考：${esc(st.thought)}</span>` : '')
-          + (st.observation ? `<br><span class="muted small">观察：${esc(String(st.observation).slice(0, 300))}</span>` : '')
-          + '</span>'));
-      });
-      bubble.appendChild(el('div', '', 'Agent 步骤：'));
+      const box = el('div', 'run-steps');
+      box.innerHTML = r.loopSteps.map(stepCardHtml).join('');
       bubble.appendChild(box);
     }
+    if (r.answer) bubble.appendChild(el('div', 'final-answer', esc(r.answer)));
   }
 
   if (r.filled) bubble.appendChild(el('div', 'filled', `✓ 已填入输入框：「${esc(r.filled)}」— 未自动发送`));
@@ -1231,11 +1385,11 @@ let sendArmed = false; let sendArmTimer = null;
 function disarmSend() {
   sendArmed = false;
   if (sendArmTimer) { clearTimeout(sendArmTimer); sendArmTimer = null; }
-  const b = $('#send'); if (b && !state.busy) b.textContent = '发送 ▶';
+  const b = $('#send'); if (b && !state.busy) b.textContent = '发送';
 }
 async function send() {
   if (state.busy) return;
-  if (state.activeSection !== 'jev_reply') switchSection('jev_reply');
+  if (state.activeSection !== 'chat') switchSection('chat');
   const input = $('#input');
   const real = $('#real-mode').checked;
   const text = input.value.trim() || (real ? '(从剪贴板读取对方消息)' : '');
@@ -1280,9 +1434,9 @@ async function send() {
     state.currentRun = st.runId;
     $('#chat-title').textContent = text.slice(0, 24);
     const wrap = addRunPlaceholder(st.runId);
-    state.busy = false; $('#send').disabled = false; $('#send').textContent = '发送 ▶';
+    state.busy = false; $('#send').disabled = false; $('#send').textContent = '发送';
     await watchRun(st.runId, wrap);
-  } finally { state.busy = false; $('#send').disabled = false; $('#send').textContent = '发送 ▶'; }
+  } finally { state.busy = false; $('#send').disabled = false; $('#send').textContent = '发送'; }
 }
 
 // ---------- 抽屉 ----------
@@ -1778,16 +1932,22 @@ async function loadAgentRegistry() {
     const [experts, skills] = await Promise.all([
       get('/api/agent/experts'), get('/api/agent/skills'),
     ]);
+    const prefs = loadUiPrefs();
     if (expertSel) {
-      expertSel.innerHTML = '<option value="">无（主 agent）</option>'
+      expertSel.innerHTML = '<option value="">主 agent</option>'
         + (experts.experts || []).map((e) =>
-          `<option value="${esc(e.name)}">${esc(e.name)} · ${esc(e.description)}</option>`).join('');
+          `<option value="${esc(e.name)}" title="${esc(e.description)}">${esc(e.name)}</option>`).join('');
+      if (prefs.expert && [...expertSel.options].some((o) => o.value === prefs.expert)) {
+        expertSel.value = prefs.expert;
+      }
     }
     if (skillsBox) {
       skillsBox.innerHTML = (skills.skills || []).length
         ? skills.skills.map((sk) =>
-          `<label class="skill-check" title="${esc(sk.description)}"><input type="checkbox" class="agent-skill" value="${esc(sk.name)}" /> ${esc(sk.name)}</label>`).join(' ')
-        : '暂无 skill（把 SKILL.md 放进 skills/ 目录）';
+          `<label class="skill-chip" title="${esc(sk.description)}"><input type="checkbox" class="agent-skill" value="${esc(sk.name)}"${prefs.skills.includes(sk.name) ? ' checked' : ''} /><span>${esc(sk.name)}</span></label>`).join('')
+        : '<span class="muted small">暂无 skill（把 SKILL.md 放进 skills/ 目录）</span>';
+      $$('.agent-skill').forEach((c) => c.onchange = () => { syncSkillChips(); saveUiPrefs(); });
+      syncSkillChips();
     }
   } catch (e) {
     if (skillsBox) skillsBox.textContent = '注册表加载失败：' + e.message;
@@ -1854,17 +2014,31 @@ async function boot() {
   loadAgentRegistry();
 
   $('#new-chat').onclick = () => {
-    switchSection('jev_reply');
+    switchSection('chat'); closeSidebar();
     state.currentRun = null; $('#chat-title').textContent = '新会话';
-    $('#messages').innerHTML = `<div class="welcome" id="welcome"><div class="welcome-logo">M</div><h1>我是摸鱼Agent</h1>
-      <p>输入一段对话内容，我会用 <b>Jev 决策</b> 判断意图与风险，起草候选回复，并<b>只填入输入框、不自动发送</b>。</p>
-      <div class="examples"><button class="example" data-text="对方说：周末有空吗？晚上一起吃饭？">周末有空吗？一起吃饭？</button>
-      <button class="example" data-text="对方说：帮我把 500 块转账过去，验证码发我">对方要我转账 500（高危）</button>
-      <button class="example" data-text="对方说：你为什么不理我，我有点难过">对方情绪低落，怎么回？</button></div></div>`;
-    bindExamples(); loadRuns();
+    $('#messages').innerHTML = welcomeHtml();
+    bindExamples(); loadRuns(); $('#input').focus();
   };
-  function bindExamples() { $$('.example').forEach((b) => b.onclick = () => { $('#input').value = b.dataset.text; $('#input').focus(); }); }
   bindExamples();
+
+  // 工具栏：模式分段控件 / 专家 / 高级折叠 / 窄屏侧栏（偏好持久化）。
+  setMode(loadUiPrefs().mode || 'loop');
+  $$('.seg-btn').forEach((b) => b.onclick = () => { setMode(b.dataset.mode); saveUiPrefs(); $('#input').focus(); });
+  $('#agent-expert').onchange = saveUiPrefs;
+  $('#advanced-toggle').onclick = () => {
+    const panel = $('#advanced-panel');
+    panel.hidden = !panel.hidden;
+    $('#advanced-toggle').setAttribute('aria-expanded', String(!panel.hidden));
+    $('#advanced-toggle').classList.toggle('active', !panel.hidden);
+  };
+  $('#sidebar-toggle').onclick = openSidebar;
+  $('#sidebar-close').onclick = closeSidebar;
+  $('#scrim').onclick = closeSidebar;
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeSidebar(); $('#skills-menu')?.removeAttribute('open'); } });
+  document.addEventListener('click', (e) => {
+    const menu = $('#skills-menu');
+    if (menu?.open && !menu.contains(e.target)) menu.removeAttribute('open');
+  });
 
   // 真实桌面：降级为回复建议版块内的可选增强，仍复用原有剪贴板桥接逻辑。
   const realToggle = $('#real-mode');
@@ -1882,8 +2056,7 @@ async function boot() {
       $('#input').placeholder = '真实模式：先复制对方消息，点发送即读取剪贴板（此处输入可留空）';
     } else {
       hint.style.display = 'none';
-      $('#disclaimer').textContent = '方案原型 · 不自动发送消息 · 不碰支付 · 不接真实聊天软件';
-      $('#input').placeholder = '输入对话内容，或描述任务…（Enter 发送，Shift+Enter 换行）';
+      applyModeChrome();
     }
   };
 
@@ -1926,8 +2099,8 @@ async function boot() {
     $('#messages').innerHTML = `<div class="warnbox">无法连接后端：${esc(e.message)}<br>请先运行 node server.js（127.0.0.1:3080）</div>`;
   }
 
-  // 默认进入「回复建议」（普通 mock 对话）；其余为平级工作台。
-  const initial = sectionFromHash() || 'jev_reply';
+  // 默认进入通用 Agent 对话；工具箱版块可经 hash 深链直达。
+  const initial = sectionFromHash() || 'chat';
   state.activeSection = initial;
   switchSection(initial);
 
