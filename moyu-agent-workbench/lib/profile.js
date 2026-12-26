@@ -8,7 +8,11 @@
 const fs = require('fs');
 const path = require('path');
 
-const PROFILE_PATH = path.join(__dirname, '..', 'data', 'profile.json');
+// 运行时档案可能包含姓名、学号与本机路径，默认使用 gitignored 的
+// profile.local.json；仓库只跟踪 profile.example.json 占位模板。
+const PROFILE_PATH = process.env.MOYU_PROFILE_FILE
+  ? path.resolve(process.env.MOYU_PROFILE_FILE)
+  : path.join(__dirname, '..', 'data', 'profile.local.json');
 
 const defaultProfile = {
   _readme: '摸鱼Agent工作台占位档案 —— 凭据字段只存引用 ID / 环境变量名，禁止明文。',
@@ -45,12 +49,20 @@ function ensureDir() {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
+function atomicWriteJson(file, value) {
+  ensureDir();
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
 function read() {
-  if (!fs.existsSync(PROFILE_PATH)) {
-    ensureDir();
-    fs.writeFileSync(PROFILE_PATH, JSON.stringify(defaultProfile, null, 2), 'utf8');
+  if (!fs.existsSync(PROFILE_PATH)) atomicWriteJson(PROFILE_PATH, defaultProfile);
+  const profile = JSON.parse(fs.readFileSync(PROFILE_PATH, 'utf8'));
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+    throw new Error('profile 必须是 JSON 对象');
   }
-  return JSON.parse(fs.readFileSync(PROFILE_PATH, 'utf8'));
+  return profile;
 }
 
 /**
@@ -58,6 +70,9 @@ function read() {
  * 相比黑名单删除，正向白名单能阻断任何未知字段（token/key/seed/自定义字段名）夹带明文。
  */
 function sanitize(profile) {
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+    throw new Error('profile 必须是 JSON 对象');
+  }
   const out = JSON.parse(JSON.stringify(profile));
   const creds = out.common && out.common.credentials;
   if (creds) {
@@ -79,8 +94,7 @@ function sanitize(profile) {
 
 function write(profile) {
   const clean = sanitize(profile);
-  ensureDir();
-  fs.writeFileSync(PROFILE_PATH, JSON.stringify(clean, null, 2), 'utf8');
+  atomicWriteJson(PROFILE_PATH, clean);
   return clean;
 }
 

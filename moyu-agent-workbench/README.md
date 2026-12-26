@@ -19,16 +19,16 @@
 
 ```bash
 cd moyu-agent-workbench
-node server.js
+npm start
 # 打开 http://127.0.0.1:3080
 ```
 
 自定义端口：`MOYU_PORT=3081 node server.js`
 
-运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 121 项）：
+运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 128 项）：
 
 ```bash
-node --test
+npm test
 ```
 
 测试在独立端口拉起真实 server 子进程，覆盖访问控制、审批凭证、方案数据与计划生成，结束后自动清理，无需手动启动服务。
@@ -44,7 +44,7 @@ node --test
 | **自动执行** | 选模型 + 填会话快照 → 跑 agent loop → 看决策/候选/填入/轨迹/异常；含历史运行 |
 | **真实桌面模式** | 顶部勾选「真实桌面」：先复制对方消息 → 点发送 → 工具读剪贴板 → 决策起草 → **回复写入剪贴板**，用户自行粘贴；不自动发送 |
 | 开源选型 | 全部候选项目，可按关键词过滤 |
-| 环境档案 | 查看/编辑 `data/profile.json`（保存时后端强制脱敏清洗） |
+| 环境档案 | 查看/编辑本地档案 `data/profile.local.json`（gitignored）（保存时后端强制脱敏清洗） |
 | 体检 | 模拟 `doctor`，检测 `REPLACE-*` 占位档案并判 DEGRADED |
 
 ## API
@@ -58,7 +58,7 @@ node --test
 | POST | `/api/plan` | `{sectionId, task}` → 模拟计划与审批 gate |
 | GET | `/api/models` `/api/tools` | 模型预设（含 key 就绪状态）/ 工具注册表 |
 | DELETE | `/api/agent/runs/:id` `/api/agent/runs` | 删除单条 / 清空全部会话 |
-| POST | `/api/agent/run` | `{preset, task, approvals, ...}` → 真实 agent loop 闭环，落盘轨迹 |
+| POST | `/api/agent/run` | `{preset, task, approvalToken, ...}` → 真实 agent loop 闭环，落盘轨迹 |
 | GET | `/api/agent/runs` `/api/agent/runs/:id` | 历史运行 / 单次轨迹 |
 | GET | `/api/projects/search?q=` | 全部开源选型，可过滤 |
 | GET | `/api/timetable/meta` | 星期/节次/周次语法/边界说明 |
@@ -117,7 +117,7 @@ node server.js
   ```
   服务不可用时**失败转人工、绝不静默降级为 mock**（mock 高危判断靠关键词会漏判）。模型 id `Qwen/Qwen3-8B` 为能力余量选择，作者自报的 0.730 分数属 1.7B、本项目不引用其背书。
 - **U2 两道询问门禁**：生成前询问（前端发送按钮两段式确认："发送"→"确认生成？"，4 秒超时复位）+ 完成后询问（fill-only，回复只填入输入框、用户手动决定发送）。`lib/agent.js` 提供 `askHooks.beforeGenerate` / `afterGenerate` 服务端钩子，未采用则草稿作废、禁止填入，全程写 trace。
-- P0 阶段测试 10 项（全项目最终 **121 项**全绿；测试用独立 runs 目录隔离，不污染真实数据）。
+- P0 阶段测试 10 项（全项目最终 **128 项**全绿；测试用独立 runs 目录隔离，不污染真实数据）。
 
 ## P1：刷课执行台（OCS 能力底座）
 
@@ -129,7 +129,7 @@ node server.js
 - **K4 自动答题（用户决定不保守处理）**：默认关闭，但**允许显式开启**——须携带 U2 生成前询问签发的一次性 `answerAuthToken`，无 token 返回 `AUTO_ANSWER_AUTH_REQUIRED`（403）。开启后每次答题副作用记入轨迹，学术诚信责任由用户显式确认承担。
 - **独立核验**（`lib/eval/course.eval.js`）：以平台真实进度为 oracle，三态 PASS/FAIL/INCONCLUSIVE（借鉴 MathModelingAgent 证据驱动）。**离线 mock 后端最多判 INCONCLUSIVE**——不把模拟进度当真实完成，这是"工具回执≠业务事实"的落实。
 - **可插拔 bridge**：默认 `mock`；接入真实浏览器需本地 OCS bridge（监听 `:11437`，提供 `/tick`、`/progress`），设 `MOYU_COURSE_BACKEND=bridge`。bridge 不可用时**拒绝启动**，不伪造进度。用 `MOYU_COURSE_STATE_DIR` 可改会话存储目录。
-- 全量测试最终 **121 项**（core 15 + http 20 + p0 10 + p1 15 + p2 12 + p3 12 + p4 22 + p5 15）全绿。
+- 全量测试最终 **128 项**（core 18 + http 24 + p0 10 + p1 15 + p2 12 + p3 12 + p4 22 + p5 15）全绿。
 
 > **诚实说明**：离线 mock 下进度是模拟值，仅验证流程与边界；真实刷课需你自己部署 OCS/bridge 并在目标平台授权。本项目不提供、不内置任何绕过平台验证的能力。
 
@@ -197,7 +197,7 @@ moyu-agent-workbench/
   public/index.html       # 前端外壳
   public/app.js           # 前端视图与交互（含自动执行面板）
   public/style.css        # 深色主题样式
-  data/profile.json       # 占位档案（首次运行自动生成，全为 REPLACE-*）
+  data/profile.example.json # 占位模板（入库）；运行时档案为 gitignored 的 profile.local.json
   data/timetable.json     # 个人课表（首次添加课程时生成；默认 gitignore，不提交）
   runs/                   # 运行轨迹与审计日志（默认脱敏 + 保留期清理）
   test/core.test.js       # 核心逻辑单测（extractJson/清洗/门禁/降级/脱敏）
@@ -221,7 +221,7 @@ moyu-agent-workbench/
 - 第三方脚本调用 API 需先 `GET /` 提取 `<meta name="moyu-token">`，并在每次请求带 `X-Moyu-Token` 头。
 
 ### 执行引擎安全下限（服务端强制，前端不可绕过）
-- **审批凭证**：前端不再自造 `approvals`，改为先 `POST /api/agent/approval {steps}` 领取服务端签发的**一次性、60 秒有效、绑定会话**的 token，再随 `/api/agent/run` 提交；token 用后即焚，重放返回 403。裸 `approvals` 仅保留给 node:test / CLI 直接调用。
+- **审批凭证**：前端不再自造 `approvals`，改为先 `POST /api/agent/approval {steps}` 领取服务端签发的**一次性、60 秒有效、绑定会话**的 token，再随 `/api/agent/run` 提交；token 用后即焚，重放返回 403。裸 `approvals` 只供进程内直接调用 `agent.run` 的测试/CLI 使用，HTTP API 不接受。
 - **高危强拦**：决策为 `ask_human`（转账/验证码/密码等）时，服务端拒绝一切写入（填入/写剪贴板），即使持有有效审批凭证。
 - **副作用工具强制 gate**：即便自定义 plan 把 `jev.fill`/`desktop.writeClipboard` 标为 `gate:false`，服务端也会改回 gate 并要求审批。
 - **决策工具禁降级**：决策模型调用失败不再静默转 mock（mock 高危判断仅靠关键词会漏判），而是失败转人工。
@@ -236,5 +236,5 @@ moyu-agent-workbench/
 - 审计与轨迹**默认脱敏**：对话原文只存 SHA-256 指纹，不落明文；需要完整内容做本地调试时显式设 `MOYU_AUDIT_FULL=1`（自带风险）。侧栏标题仅保留前 24 字预览。
 - 运行记录有保留期与上限：默认 7 天 / 最多 100 个 run，可用 `MOYU_RUN_TTL_DAYS`、`MOYU_RUN_MAX` 调整（设为 0 关闭）。
 - **课表属个人数据**：含作息、教室与教师，`data/timetable.json` 默认被 `.gitignore` 忽略；接口同样受 Host/Origin/token 三重防护，不联网、不上传。
-- `data/profile.json` 是可分享的占位档案，不含真实信息；`pack` 语义上不带出凭据引用清单。
+- `data/profile.example.json` 是可分享的占位模板；运行时档案 `data/profile.local.json` 已被 gitignore，不应提交；`pack` 语义上不带出凭据引用清单。
 - 本工作台不会主动访问外部网络；仅在选择 live 模型时由服务端按环境变量中的 key 调用对应 API。

@@ -19,7 +19,7 @@ const path = require('path');
 const RUNS = path.join(__dirname, '.tmp-runs-core');
 process.env.MOYU_RUNS_DIR = RUNS;
 
-const { extractJson, makeProvider } = require('../lib/models');
+const { extractJson, makeProvider, normalizeBaseUrl, isLoopbackBaseUrl } = require('../lib/models');
 const { sanitize, findPlaceholders } = require('../lib/profile');
 const agent = require('../lib/agent');
 
@@ -149,4 +149,27 @@ test('日志脱敏: trace 与 audit 均不含完整对话明文', async () => {
   assert.ok(!auditRaw.includes(secret), 'audit 不应含对话明文');
   assert.ok(traceRaw.includes('sha256'), 'trace 应含指纹');
   assert.ok(traceRaw.includes('auto_sent') && r.auto_sent === false, '必须保持 auto_sent=false');
+});
+
+
+// ---------- model endpoint safety ----------
+test('models: 内置预设忽略调用方 baseUrl，固定官方端点', () => {
+  const provider = makeProvider({
+    preset: 'deepseek',
+    baseUrl: 'https://evil.example.com/v1',
+    apiKey: 'test-key',
+  });
+  assert.equal(provider.baseUrl, 'https://api.deepseek.com');
+});
+test('models: custom baseUrl 拒绝凭据、查询参数与非 http(s) 协议', () => {
+  assert.throws(() => normalizeBaseUrl('https://user:pass@example.com/v1'), /用户名|密码/);
+  assert.throws(() => normalizeBaseUrl('https://example.com/v1?token=x'), /查询参数/);
+  assert.throws(() => normalizeBaseUrl('file:///etc/passwd'), /http/);
+  assert.equal(normalizeBaseUrl('http://127.0.0.1:11434/v1/'), 'http://127.0.0.1:11434/v1');
+  assert.equal(isLoopbackBaseUrl('http://[::1]:11434/v1'), true);
+  assert.equal(isLoopbackBaseUrl('https://example.com/v1'), false);
+});
+test('profile.sanitize: 拒绝非对象 profile', () => {
+  assert.throws(() => sanitize([]), /JSON 对象/);
+  assert.throws(() => sanitize(null), /JSON 对象/);
 });
