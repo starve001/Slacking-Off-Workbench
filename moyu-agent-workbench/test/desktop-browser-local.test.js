@@ -177,9 +177,10 @@ test('CDP 无 WebSocket 时明确报错提示升级 Node', async () => {
 });
 
 const browserPath = browserTools.detectBrowserPath();
-const canRealBrowser = Boolean(browserPath && globalThis.WebSocket);
+// CI 的 Chrome 环境不稳定（冒烟曾挂起数分钟），默认跳过真实浏览器冒烟；MOYU_BROWSER_SMOKE=1 可强制开启
+const canRealBrowser = Boolean(browserPath && globalThis.WebSocket && (!process.env.CI || process.env.MOYU_BROWSER_SMOKE === '1'));
 test('真实浏览器冒烟：open/snapshot/type/click/screenshot/密码拒绝', {
-  skip: canRealBrowser ? false : '本机无 Chrome/Chromium 或 Node 无内置 WebSocket',
+  skip: canRealBrowser ? false : '本机无 Chrome/Chromium、Node 无内置 WebSocket，或 CI 默认跳过（MOYU_BROWSER_SMOKE=1 开启）',
   timeout: 60000, // 防浏览器/子进程异常时整套测试挂起（CI 曾挂 9 分钟）
 }, async () => {
   const page = http.createServer((req, res) => {
