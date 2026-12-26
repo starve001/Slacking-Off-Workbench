@@ -5,6 +5,7 @@
 形态参考 DeepSeek Harness（dsh）的「本地 Web UI + 后端运行时」，含**自动任务执行引擎**（agent loop：计划→工具调用→观察→反思→闭环）：
 - ✅ 零依赖（Node 内置 http，不需要 `npm install`）
 - ✅ 前端原生 HTML/CSS/JS，无构建步骤
+- ✅ **学习通课程**：本地课程/作业管理（待交/逾期/24h 内统计、状态与分数、JSON 导入导出）；不登录、不抓取、不代交
 - ✅ **找羊毛**：只读巡查好价/羊毛/AI 额度（V2EX 优惠信息官方 API、爱Q生活网公开列表、什么值得买全部好价），关注关键词命中优先、新鲜度过滤、同款去重、价值打分排序；不登录、不下单、不领券
 - ✅ **课程表**：周视图、单双周、当前/下节课、冲突检测、连续空闲窗口、ICS 日历导入导出、今日摘要与上课提醒（纯本地，不登录教务系统）
 - ✅ 可替换大模型：9 个预设（腾讯混元 Hy4/智谱/硅基流动/火山方舟/通义/DeepSeek/Kimi/自定义/mock），均 OpenAI 兼容
@@ -26,7 +27,7 @@ npm start
 
 自定义端口：`MOYU_PORT=3081 node server.js`
 
-运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 142 项）：
+运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 148 项）：
 
 ```bash
 npm test
@@ -39,6 +40,7 @@ npm test
 | 页面 | 内容 |
 |---|---|
 | 总览 | 三版块卡片、架构四层图、迭代路线表 |
+| **学习通课程** | 汇总卡（待交/逾期/24h/平均得分率）、课程与作业增删改、标记已交/录入分数、JSON 导入导出、示例数据；只打开官方链接，提交本人操作 |
 | **找羊毛** | 关注关键词（localStorage 保存）、类型筛选（全部/羊毛/AI额度/好价）、来源状态与失败提示、价值分卡片、打开原帖；只读巡查，不下单不领券 |
 | **课程表** | 七周日视图（节次 × 星期）、单双周过滤、当前/下节课、连续空闲窗口、课程增删改、学期设置、JSON/ICS 导入、导出日历、上课提醒、独立自检 |
 | 刷课 / jev / 毕设竞赛 | 各版块六项 + 与模板复用关系 + GitHub 选型表 |
@@ -76,6 +78,12 @@ npm test
 | GET | `/api/timetable/export.ics` | 导出 `text/calendar`（含 10 分钟提醒） |
 | POST | `/api/timetable/demo` | 载入示例课表（demo=true，可清空） |
 | POST | `/api/timetable/eval` | 独立自检（PASS/FAIL/INCONCLUSIVE） |
+| GET | `/api/chaoxing/meta` | 学习通课程模块边界、类型/状态枚举、导入格式 |
+| GET | `/api/chaoxing` | 课程 + 作业（按截止排序）+ summary 汇总 |
+| POST/PUT/DELETE | `/api/chaoxing/courses[/:id]` | 课程增删改（删除级联其作业并返回数量） |
+| POST/PUT/DELETE | `/api/chaoxing/assignments[/:id]` | 作业增删改（状态/分数/截止） |
+| POST | `/api/chaoxing/import` | JSON 导入，逐条校验容错；凭据字段整条拒绝 |
+| GET | `/api/chaoxing/export` | 导出全部课程与作业 JSON |
 | GET | `/api/deals/meta` | 找羊毛数据源、只读边界、失败口径、参数说明 |
 | GET | `/api/deals?keywords=&limit=&maxAgeHours=&type=&refresh=1` | 只读巡查：selected 精选 + rejected 过滤统计 + sourceStatus 各源状态（ok/blocked/error） |
 | GET | `/api/course/meta` `/api/course/sessions` | 刷课平台清单/后端信息、会话列表 |
@@ -90,6 +98,14 @@ npm test
 | POST | `/api/project/create` | `{topic,genAuthToken}` → 立题（需 U2 生成前授权） |
 | POST | `/api/project/{id}/advance\|eval` | 推进阶段（write 需 adopt=true）/ 独立审计 |
 | DELETE | `/api/project/{id}` | 删除竞赛会话 |
+
+## 学习通课程（本地管理）
+
+左侧导航「学习通课程」与课程表、找羊毛等版块平级。只管理你自己录入或 JSON 导入的课程与作业信息：待交/逾期/24 小时内/7 天内统计、每门课进度、平均得分率、标记已交、录入分数、导入导出与示例数据。
+
+- **边界**：不接收/保存学习通账号密码或 cookies，不登录、不抓取学习通，不自动刷课、不自动答题、不自动提交作业。导入 JSON 中出现 password/cookie/token 等凭据字段的条目会被整条拒绝。课程/作业链接只允许 `https://chaoxing.com` 或其子域名，点击后由你本人在官方页面操作提交。
+- **数据**：`runs/chaoxing/state.json`（gitignored，原子写、0600），可用 `MOYU_CHAOXING_FILE` 覆盖。删除课程会级联删除其作业并返回删除数。
+- **导入格式**：`{"courses":[{"ref":"c1","name":"课程名","teacher":"","url":"","note":""}],"assignments":[{"courseId":"c1","title":"作业","type":"作业","dueAt":"2026-12-31T23:59:00+08:00","status":"todo","maxScore":100}]}`，逐条校验、逐条报错，不整批失败。
 
 ## 找羊毛（只读巡查）
 

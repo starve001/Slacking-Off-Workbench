@@ -15,6 +15,9 @@ const state = {
   dealsType: '全部',
   dealsData: null,
   dealsBusy: false,
+  cxData: null,
+  cxEditCourse: null,
+  cxEditAssignment: null,
 };
 
 /**
@@ -28,6 +31,7 @@ const NAV_SECTIONS = [
   { id: 'homework', name: '作业版块', icon: '▤', hint: '母版工作台' },
   { id: 'project_lab', name: '毕设 / 竞赛', icon: '∑', hint: '工作台' },
   { id: 'deals', name: '找羊毛', icon: '¥', hint: '只读巡查' },
+  { id: 'chaoxing', name: '学习通课程', icon: '✎', hint: '本地管理' },
 ];
 
 /** 拥有方案工作台、没有对话功能的版块 id。 */
@@ -89,12 +93,15 @@ async function switchSection(id) {
   const isWorkbench = WORKBENCH_IDS.includes(id);
   const isTimetable = id === 'timetable';
   const isDeals = id === 'deals';
-  $('#chat-view').hidden = isWorkbench || isTimetable || isDeals;
+  const isChaoxing = id === 'chaoxing';
+  $('#chat-view').hidden = isWorkbench || isTimetable || isDeals || isChaoxing;
   $('#workbench-view').hidden = !isWorkbench;
   $('#timetable-view').hidden = !isTimetable;
   $('#deals-view').hidden = !isDeals;
+  $('#chaoxing-view').hidden = !isChaoxing;
   if (isTimetable) return renderTimetable();
   if (isDeals) return renderDeals();
+  if (isChaoxing) return renderChaoxing();
   if (!isWorkbench) return;
 
   const wb = $('#workbench-view');
@@ -1408,6 +1415,284 @@ async function renderDeals() {
 }
 
 // ---------- 初始化 ----------
+
+// ---------- 学习通课程（本地管理，不登录不抓取不代交） ----------
+const CX_TYPES = ['作业', '测验', '讨论', '资料', '其他'];
+const CX_STATUS = { todo: '待做', doing: '进行中', submitted: '已提交', graded: '已出分' };
+
+function cxSafeUrl(raw) {
+  try {
+    const u = new URL(String(raw || ''));
+    const host = u.hostname.toLowerCase();
+    return u.protocol === 'https:' && (host === 'chaoxing.com' || host.endsWith('.chaoxing.com'))
+      ? u.toString() : '';
+  } catch (_) { return ''; }
+}
+function cxDueText(a) {
+  if (!a.dueAt) return '未设截止';
+  const ms = Date.parse(a.dueAt) - Date.now();
+  const when = new Date(a.dueAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  if (a.status === 'submitted' || a.status === 'graded') return `截止 ${when}`;
+  if (ms < 0) return `已逾期 · 截止 ${when}`;
+  const h = Math.floor(ms / 3600000);
+  if (h < 1) return `剩 ${Math.max(1, Math.floor(ms / 60000))} 分钟 · ${when}`;
+  if (h < 48) return `剩 ${h} 小时 · ${when}`;
+  return `剩 ${Math.floor(h / 24)} 天 · ${when}`;
+}
+function cxLocalInputValue(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function renderChaoxing() {
+  const view = $('#chaoxing-view');
+  view.innerHTML = '<div class="wb-loading muted">加载学习通课程…</div>';
+  let data;
+  try {
+    data = await get('/api/chaoxing');
+  } catch (e) {
+    if (state.activeSection === 'chaoxing') view.innerHTML = `<div class="warnbox">加载失败：${esc(e.message)}</div>`;
+    return;
+  }
+  if (state.activeSection !== 'chaoxing') return;
+  state.cxData = data;
+  const sum = data.summary || {};
+  const courseById = Object.fromEntries((data.courses || []).map((c) => [c.id, c]));
+  const progressById = Object.fromEntries((sum.perCourse || []).map((p) => [p.courseId, p]));
+  const editCourse = (data.courses || []).find((c) => c.id === state.cxEditCourse) || null;
+  const editAssignment = (data.assignments || []).find((a) => a.id === state.cxEditAssignment) || null;
+
+  const stat = (label, value, cls = '') => `<div class="cx-stat ${cls}"><div class="cx-stat-value">${esc(value)}</div><div class="muted small">${esc(label)}</div></div>`;
+  const courseCards = (data.courses || []).map((c) => {
+    const p = progressById[c.id] || {};
+    const url = cxSafeUrl(c.url);
+    return `<div class="wb-card cx-card">
+      <div class="cx-row"><b>${esc(c.name)}</b><span class="badge">${esc(p.progressPercent ?? 0)}%</span></div>
+      <div class="muted small">${esc(c.teacher || '教师未填')} · 共 ${esc(p.total ?? 0)} 项 · 待交 ${esc(p.pending ?? 0)}${p.overdue ? ` · <span class="cx-overdue">逾期 ${esc(p.overdue)}</span>` : ''}</div>
+      ${c.note ? `<div class="muted small">${esc(c.note)}</div>` : ''}
+      <div class="cx-actions">
+        ${url ? `<a class="btn ghost cx-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">打开学习通 ↗</a>` : ''}
+        <button class="btn ghost" data-cx-edit-course="${esc(c.id)}">编辑</button>
+        <button class="btn ghost" data-cx-del-course="${esc(c.id)}">删除</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  const assignmentCards = (data.assignments || []).map((a) => {
+    const url = cxSafeUrl(a.url) || cxSafeUrl(courseById[a.courseId]?.url);
+    const overdue = (a.status === 'todo' || a.status === 'doing') && a.dueAt && Date.parse(a.dueAt) < Date.now();
+    const scoreText = a.score !== null && a.score !== undefined
+      ? `${a.score}${a.maxScore ? ` / ${a.maxScore}` : ''} 分` : '';
+    return `<div class="wb-card cx-card">
+      <div class="cx-row">
+        <span class="badge">${esc(a.type)}</span>
+        <span class="badge ${overdue ? 'cx-badge-overdue' : ''}">${esc(CX_STATUS[a.status] || a.status)}</span>
+        <span class="muted small cx-due ${overdue ? 'cx-overdue' : ''}">${esc(cxDueText(a))}</span>
+      </div>
+      <b>${esc(a.title)}</b>
+      <div class="muted small">${esc(courseById[a.courseId]?.name || '未知课程')}${scoreText ? ` · ${esc(scoreText)}` : ''}</div>
+      ${a.note ? `<div class="muted small">${esc(a.note)}</div>` : ''}
+      <div class="cx-actions">
+        ${url ? `<a class="btn ghost cx-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">去学习通提交 ↗</a>` : ''}
+        ${a.status === 'todo' || a.status === 'doing' ? `<button class="btn ghost" data-cx-submit="${esc(a.id)}">标记已交</button>` : ''}
+        <input class="plan-input cx-score" type="number" min="0" step="0.5" placeholder="得分" aria-label="得分" id="cx-score-${esc(a.id)}" value="${a.score ?? ''}" />
+        <input class="plan-input cx-score" type="number" min="0" step="0.5" placeholder="满分" aria-label="满分" id="cx-max-${esc(a.id)}" value="${a.maxScore ?? ''}" />
+        <button class="btn ghost" data-cx-grade="${esc(a.id)}">录入分数</button>
+        <button class="btn ghost" data-cx-edit-assignment="${esc(a.id)}">编辑</button>
+        <button class="btn ghost" data-cx-del-assignment="${esc(a.id)}">删除</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  view.innerHTML = `
+    <div class="wb-scroll">
+      <section class="wb-card">
+        <h3>学习通课程 <span class="badge">本地管理</span></h3>
+        <div class="note">只管理你自己录入/导入的课程与作业：<b>不登录、不抓取学习通、不自动刷课/答题/提交</b>，也不保存账号密码或 cookie。提交请本人点「去学习通提交」到官方页面操作。</div>
+        <div class="cx-stats">
+          ${stat('待交', sum.pending ?? 0)}
+          ${stat('已逾期', sum.overdue ?? 0, sum.overdue ? 'cx-stat-bad' : '')}
+          ${stat('24 小时内截止', sum.dueWithin24h ?? 0)}
+          ${stat('7 天内截止', sum.dueWithin7d ?? 0)}
+          ${stat('已提交', sum.submitted ?? 0)}
+          ${stat('平均得分率', sum.avgScoreRate === null || sum.avgScoreRate === undefined ? '—' : `${sum.avgScoreRate}%`)}
+        </div>
+        <div id="cx-msg"></div>
+      </section>
+
+      <section class="wb-card">
+        <h3>${editCourse ? '编辑课程' : '新增课程'}</h3>
+        <div class="plan-controls cx-form">
+          <input id="cx-course-name" class="plan-input" maxlength="80" placeholder="课程名称（必填）" value="${esc(editCourse?.name || '')}" />
+          <input id="cx-course-teacher" class="plan-input" maxlength="40" placeholder="教师" value="${esc(editCourse?.teacher || '')}" />
+          <input id="cx-course-url" class="plan-input" placeholder="学习通课程链接 https://*.chaoxing.com/…" value="${esc(editCourse?.url || '')}" />
+          <input id="cx-course-note" class="plan-input" maxlength="500" placeholder="备注" value="${esc(editCourse?.note || '')}" />
+          <button class="btn" id="cx-course-save">${editCourse ? '保存课程' : '添加课程'}</button>
+          ${editCourse ? '<button class="btn ghost" id="cx-course-cancel">取消编辑</button>' : ''}
+        </div>
+      </section>
+
+      <section>
+        <h3 class="cx-h">我的课程（${esc((data.courses || []).length)}）</h3>
+        ${courseCards ? `<div class="cx-grid">${courseCards}</div>` : '<div class="wb-card muted">还没有课程。手动添加、JSON 导入，或先一键填充示例数据看看效果。</div>'}
+      </section>
+
+      <section class="wb-card">
+        <h3>${editAssignment ? '编辑作业' : '新增作业'}</h3>
+        <div class="plan-controls cx-form">
+          <select id="cx-a-course" class="head-input" aria-label="所属课程">
+            ${(data.courses || []).map((c) => `<option value="${esc(c.id)}" ${editAssignment?.courseId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+          </select>
+          <input id="cx-a-title" class="plan-input" maxlength="120" placeholder="作业标题（必填）" value="${esc(editAssignment?.title || '')}" />
+          <select id="cx-a-type" class="head-input" aria-label="类型">
+            ${CX_TYPES.map((t) => `<option ${editAssignment?.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+          </select>
+          <input id="cx-a-due" class="plan-input" type="datetime-local" aria-label="截止时间" value="${esc(cxLocalInputValue(editAssignment?.dueAt))}" />
+          <select id="cx-a-status" class="head-input" aria-label="状态">
+            ${Object.entries(CX_STATUS).map(([v, label]) => `<option value="${esc(v)}" ${editAssignment?.status === v ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+          </select>
+          <input id="cx-a-url" class="plan-input" placeholder="作业链接 https://*.chaoxing.com/…（可空）" value="${esc(editAssignment?.url || '')}" />
+          <input id="cx-a-note" class="plan-input" maxlength="500" placeholder="备注" value="${esc(editAssignment?.note || '')}" />
+          <button class="btn" id="cx-a-save" ${(data.courses || []).length ? '' : 'disabled'}>${editAssignment ? '保存作业' : '添加作业'}</button>
+          ${editAssignment ? '<button class="btn ghost" id="cx-a-cancel">取消编辑</button>' : ''}
+        </div>
+        ${(data.courses || []).length ? '' : '<div class="muted small" style="margin-top:8px">先添加一门课程，才能录入作业。</div>'}
+      </section>
+
+      <section>
+        <h3 class="cx-h">作业（按截止排序，共 ${esc((data.assignments || []).length)} 项）</h3>
+        ${assignmentCards ? `<div class="cx-grid">${assignmentCards}</div>` : '<div class="wb-card muted">暂无作业记录。</div>'}
+      </section>
+
+      <section class="wb-card">
+        <h3>JSON 导入 / 导出</h3>
+        <div class="muted small" style="margin-bottom:8px">格式：{"courses":[{"ref":"c1","name":"课程名","teacher":"","url":"","note":""}],"assignments":[{"courseId":"c1","title":"作业","type":"作业","dueAt":"2026-12-31T23:59:00+08:00","status":"todo"}]}。逐条校验，含 password/cookie/token 等凭据字段的条目会被拒绝。</div>
+        <textarea id="cx-io" class="plan-input cx-io" rows="7" placeholder="粘贴要导入的 JSON，或点导出查看当前数据"></textarea>
+        <div class="cx-actions" style="margin-top:10px">
+          <button class="btn" id="cx-import">导入 JSON</button>
+          <button class="btn ghost" id="cx-export">导出 JSON</button>
+          <button class="btn ghost" id="cx-example">一键填充示例数据（示例）</button>
+        </div>
+        <div id="cx-io-msg"></div>
+      </section>
+    </div>`;
+
+  const msg = (text, bad = false) => {
+    const box = $('#cx-msg');
+    if (box) box.innerHTML = text ? `<div class="${bad ? 'warnbox' : 'note'}" style="margin-top:10px">${esc(text)}</div>` : '';
+  };
+  const act = async (fn) => {
+    try { await fn(); await renderChaoxing(); }
+    catch (e) { msg(e.message, true); }
+  };
+
+  $('#cx-course-save').onclick = () => act(async () => {
+    const body = {
+      name: $('#cx-course-name').value,
+      teacher: $('#cx-course-teacher').value,
+      url: $('#cx-course-url').value,
+      note: $('#cx-course-note').value,
+    };
+    if (state.cxEditCourse) await api(`/api/chaoxing/courses/${encodeURIComponent(state.cxEditCourse)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    else await post('/api/chaoxing/courses', body);
+    state.cxEditCourse = null;
+  });
+  const courseCancel = $('#cx-course-cancel');
+  if (courseCancel) courseCancel.onclick = () => { state.cxEditCourse = null; renderChaoxing(); };
+
+  const aSave = $('#cx-a-save');
+  if (aSave) aSave.onclick = () => act(async () => {
+    const dueRaw = $('#cx-a-due').value;
+    const body = {
+      courseId: $('#cx-a-course').value,
+      title: $('#cx-a-title').value,
+      type: $('#cx-a-type').value,
+      dueAt: dueRaw ? new Date(dueRaw).toISOString() : null,
+      status: $('#cx-a-status').value,
+      url: $('#cx-a-url').value,
+      note: $('#cx-a-note').value,
+    };
+    if (state.cxEditAssignment) await api(`/api/chaoxing/assignments/${encodeURIComponent(state.cxEditAssignment)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    else await post('/api/chaoxing/assignments', body);
+    state.cxEditAssignment = null;
+  });
+  const aCancel = $('#cx-a-cancel');
+  if (aCancel) aCancel.onclick = () => { state.cxEditAssignment = null; renderChaoxing(); };
+
+  $$('[data-cx-edit-course]').forEach((b) => { b.onclick = () => { state.cxEditCourse = b.dataset.cxEditCourse; renderChaoxing(); }; });
+  $$('[data-cx-edit-assignment]').forEach((b) => { b.onclick = () => { state.cxEditAssignment = b.dataset.cxEditAssignment; renderChaoxing(); }; });
+  $$('[data-cx-del-course]').forEach((b) => {
+    b.onclick = () => {
+      const c = courseById[b.dataset.cxDelCourse];
+      if (!confirm(`删除课程「${c?.name || ''}」？其下作业会一并删除。`)) return;
+      act(() => api(`/api/chaoxing/courses/${encodeURIComponent(b.dataset.cxDelCourse)}`, { method: 'DELETE' }));
+    };
+  });
+  $$('[data-cx-del-assignment]').forEach((b) => {
+    b.onclick = () => {
+      if (!confirm('删除这条作业记录？')) return;
+      act(() => api(`/api/chaoxing/assignments/${encodeURIComponent(b.dataset.cxDelAssignment)}`, { method: 'DELETE' }));
+    };
+  });
+  $$('[data-cx-submit]').forEach((b) => {
+    b.onclick = () => act(() => api(`/api/chaoxing/assignments/${encodeURIComponent(b.dataset.cxSubmit)}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'submitted' }),
+    }));
+  });
+  $$('[data-cx-grade]').forEach((b) => {
+    b.onclick = () => act(async () => {
+      const id = b.dataset.cxGrade;
+      const score = document.getElementById(`cx-score-${id}`)?.value;
+      const maxScore = document.getElementById(`cx-max-${id}`)?.value;
+      await api(`/api/chaoxing/assignments/${encodeURIComponent(id)}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'graded', score: score === '' ? null : Number(score), maxScore: maxScore === '' ? null : Number(maxScore) }),
+      });
+    });
+  });
+
+  $('#cx-import').onclick = async () => {
+    const ioMsg = $('#cx-io-msg');
+    let parsed;
+    try { parsed = JSON.parse($('#cx-io').value); }
+    catch (e) { ioMsg.innerHTML = `<div class="warnbox" style="margin-top:10px">JSON 解析失败：${esc(e.message)}</div>`; return; }
+    try {
+      const r = await post('/api/chaoxing/import', parsed);
+      const errText = (r.errors || []).map((x) => `${x.kind}[${x.index}]: ${x.error}`).join('；');
+      await renderChaoxing();
+      const box = $('#cx-io-msg');
+      if (box) box.innerHTML = `<div class="${errText ? 'warnbox' : 'note'}" style="margin-top:10px">导入课程 ${esc(r.importedCourses)} 门、作业 ${esc(r.importedAssignments)} 项${errText ? `；未导入：${esc(errText)}` : ''}</div>`;
+    } catch (e) {
+      ioMsg.innerHTML = `<div class="warnbox" style="margin-top:10px">${esc(e.message)}</div>`;
+    }
+  };
+  $('#cx-export').onclick = async () => {
+    try {
+      const r = await get('/api/chaoxing/export');
+      $('#cx-io').value = JSON.stringify(r, null, 2);
+      const blob = new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'chaoxing-courses-export.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (e) { msg(e.message, true); }
+  };
+  $('#cx-example').onclick = () => act(async () => {
+    const inDays = (d) => new Date(Date.now() + d * 86400000).toISOString();
+    await post('/api/chaoxing/import', {
+      courses: [{ ref: 'demo1', name: '示例·高等数学', teacher: '示例教师', url: 'https://mooc1.chaoxing.com/', note: '示例数据，可删除' }],
+      assignments: [
+        { courseId: 'demo1', title: '示例·第三章课后作业', type: '作业', dueAt: inDays(2), status: 'todo', maxScore: 100 },
+        { courseId: 'demo1', title: '示例·阶段测验', type: '测验', dueAt: inDays(6), status: 'doing', maxScore: 100 },
+        { courseId: 'demo1', title: '示例·已出分作业', type: '作业', dueAt: inDays(-3), status: 'graded', score: 88, maxScore: 100 },
+      ],
+    });
+  });
+}
+
 async function boot() {
   renderNav();
 

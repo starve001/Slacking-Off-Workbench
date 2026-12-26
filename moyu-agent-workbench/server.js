@@ -33,6 +33,7 @@ const projectEval = require('./lib/eval/project.eval');
 const timetable = require('./lib/timetable');
 const timetableEval = require('./lib/eval/timetable.eval');
 const deals = require('./lib/deals');
+const chaoxing = require('./lib/chaoxing');
 
 // 进程级兜底：本地工具应"出错但不崩"，避免单个漏网 async 拒绝导致整个服务退出。
 // 注意：这只是防护网，正常路径仍须在各路由内 try/catch（见 /api/course/create 的教训）。
@@ -503,6 +504,43 @@ function handleApi(req, res, url) {
   if (p === '/api/timetable/eval' && method === 'POST') {
     try { return send(res, 200, timetableEval.evaluate(timetable.read())); }
     catch (e) { return sendTimetableError(res, e); }
+  }
+
+
+  // ---------- 学习通课程（本地管理，不登录不抓取不代交） ----------
+  if (p === '/api/chaoxing/meta' && method === 'GET') return send(res, 200, chaoxing.describe());
+  if (p === '/api/chaoxing' && method === 'GET') {
+    try { return send(res, 200, chaoxing.snapshot()); }
+    catch (e) { return send(res, e.statusCode || 400, { error: e.message, code: e.code }); }
+  }
+  if (p === '/api/chaoxing/export' && method === 'GET') {
+    try { return send(res, 200, chaoxing.exportData()); }
+    catch (e) { return send(res, e.statusCode || 400, { error: e.message, code: e.code }); }
+  }
+  if (p.startsWith('/api/chaoxing')) {
+    const cxErr = (e) => send(res, e.statusCode || 400, { error: e.message, code: e.code });
+    const courseMatch = p.match(/^\/api\/chaoxing\/courses\/([^/]+)$/);
+    const assignmentMatch = p.match(/^\/api\/chaoxing\/assignments\/([^/]+)$/);
+    if (method === 'DELETE' && (courseMatch || assignmentMatch)) {
+      try {
+        const id = decodeURIComponent((courseMatch || assignmentMatch)[1]);
+        return send(res, 200, courseMatch ? chaoxing.deleteCourse(id) : chaoxing.deleteAssignment(id));
+      } catch (e) { return cxErr(e); }
+    }
+    if (method === 'POST' || method === 'PUT') {
+      return readJsonBody(req, (err, body) => {
+        if (err) return sendJsonBodyError(res, err);
+        try {
+          if (p === '/api/chaoxing/courses' && method === 'POST') return send(res, 201, chaoxing.createCourse(body));
+          if (courseMatch && method === 'PUT') return send(res, 200, chaoxing.updateCourse(decodeURIComponent(courseMatch[1]), body));
+          if (p === '/api/chaoxing/assignments' && method === 'POST') return send(res, 201, chaoxing.createAssignment(body));
+          if (assignmentMatch && method === 'PUT') return send(res, 200, chaoxing.updateAssignment(decodeURIComponent(assignmentMatch[1]), body));
+          if (p === '/api/chaoxing/import' && method === 'POST') return send(res, 200, chaoxing.importData(body));
+          return send(res, 404, { error: 'api not found' });
+        } catch (e) { return cxErr(e); }
+      });
+    }
+    return send(res, 404, { error: 'api not found' });
   }
 
   // ---------- 找羊毛（只读巡查，白名单数据源） ----------
