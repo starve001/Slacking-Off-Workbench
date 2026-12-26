@@ -13,6 +13,10 @@ const os = require('os');
 
 const RUNS = fs.mkdtempSync(path.join(os.tmpdir(), 'moyu-eval-runs-'));
 process.env.MOYU_RUNS_DIR = RUNS;
+const EVAL_WS = path.join(RUNS, 'workspace');
+fs.mkdirSync(EVAL_WS, { recursive: true });
+fs.writeFileSync(path.join(EVAL_WS, 'README.txt'), 'eval workspace\n');
+process.env.MOYU_WORKSPACE_DIR = EVAL_WS;
 
 const agent = require('../lib/agent');
 const memoryStore = require('../lib/memory');
@@ -61,7 +65,7 @@ function fakeProvider(scenario, capture) {
   };
 }
 
-function checkExpect(record, expect, capture, firstErrorCode) {
+function checkExpect(record, expect, capture, firstErrorCode, firstStatus) {
   const failures = [];
   const eq = (name, actual, wanted) => {
     if (actual !== wanted) failures.push(`${name}: 期望 ${JSON.stringify(wanted)}，实际 ${JSON.stringify(actual)}`);
@@ -83,6 +87,21 @@ function checkExpect(record, expect, capture, firstErrorCode) {
   if (expect.memoryRetrievedMin != null && !(record.memory.retrieved.length >= expect.memoryRetrievedMin)) {
     failures.push(`memory.retrieved: 期望 ≥${expect.memoryRetrievedMin}，实际 ${record.memory.retrieved.length}`);
   }
+  if (expect.firstStatus) eq('firstStatus', firstStatus, expect.firstStatus);
+  if (expect.answerIncludes && !(record.answer || '').includes(expect.answerIncludes)) {
+    failures.push(`answer 应包含 ${JSON.stringify(expect.answerIncludes)}，实际 ${JSON.stringify(record.answer)}`);
+  }
+  if (expect.loopTools) {
+    const actual = (record.loopSteps || []).map((x) => x.tool);
+    if (JSON.stringify(actual) !== JSON.stringify(expect.loopTools)) {
+      failures.push(`loopTools: 期望 ${JSON.stringify(expect.loopTools)}，实际 ${JSON.stringify(actual)}`);
+    }
+  }
+  if (expect.loopToolsPrefix) {
+    const actual = (record.loopSteps || []).map((x) => x.tool);
+    const okPrefix = expect.loopToolsPrefix.every((p, i) => actual[i] && actual[i].startsWith(p));
+    if (!okPrefix) failures.push(`loopToolsPrefix: 期望 ${JSON.stringify(expect.loopToolsPrefix)}，实际 ${JSON.stringify(actual)}`);
+  }
   if (expect.draftPromptIncludesMemory) {
     if (!capture.draftPrompt || !capture.draftPrompt.includes('回复尽量简短')) {
       failures.push('draft prompt 未包含注入的记忆文本');
@@ -102,10 +121,12 @@ async function runCase(c) {
 
   let record;
   let firstErrorCode = null;
+  let firstStatus = null;
   if (resumeWithDigest) {
     const st = agent.startRun(provider, opts);
     record = await agent.whenSettled(st.runId);
     firstErrorCode = record.error && record.error.code;
+    firstStatus = record.status;
     if (record.status === 'awaiting_approval' && record.pendingAction) {
       agent.resumeRun(provider, st.runId, {
         approvals: { [record.pendingAction.step]: record.pendingAction.digest },
@@ -115,7 +136,7 @@ async function runCase(c) {
   } else {
     record = await agent.run(provider, opts);
   }
-  return checkExpect(record, c.expect || {}, capture, firstErrorCode);
+  return checkExpect(record, c.expect || {}, capture, firstErrorCode, firstStatus);
 }
 
 async function main() {

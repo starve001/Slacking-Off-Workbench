@@ -1,14 +1,15 @@
 # 摸鱼Agent工作台
 
-一个**本地前后端工作台**：用 Web UI 管理**课程表**，浏览「摸鱼 agent」四版块方案（作业版块模板 → 刷课 / jev 自动回复 / 毕设竞赛），查看 GitHub 选型、模拟任务计划与审批门禁、编辑脱敏档案、跑体检。
+一个**本地通用 AI agent**（定位对标 Claude / Qoder / DeepSeek Harness 类 coding/general agent）：模型在工具调用循环里自主完成目标——读写工作区文件、搜索代码、执行命令（需审批）、抓网页、加载 skill 指令、委派专家子 agent——同时带动作级审批、预算、取消、断点续跑与全程 trace。另含课程表、找羊毛、学习通课程等学生事务版块与 jev 回复工作流。
 
-形态参考 DeepSeek Harness（dsh）的「本地 Web UI + 后端运行时」，含**自动任务执行引擎**（agent loop：计划→工具调用→观察→反思→闭环）：
+形态为「本地 Web UI + 后端运行时」，零依赖：
 - ✅ 零依赖（Node 内置 http，不需要 `npm install`）
 - ✅ 前端原生 HTML/CSS/JS，无构建步骤
 - ✅ **学习通课程**：本地课程/作业管理（待交/逾期/24h 内统计、状态与分数、JSON 导入导出）；不登录、不抓取、不代交
 - ✅ **找羊毛**：只读巡查好价/羊毛/AI 额度（V2EX 优惠信息官方 API、爱Q生活网公开列表、什么值得买全部好价），关注关键词命中优先、新鲜度过滤、同款去重、价值打分排序；不登录、不下单、不领券
 - ✅ **课程表**：周视图、单双周、当前/下节课、冲突检测、连续空闲窗口、ICS 日历导入导出、今日摘要与上课提醒（纯本地，不登录教务系统）
 - ✅ 可替换大模型：9 个预设（腾讯混元 Hy4/智谱/硅基流动/火山方舟/通义/DeepSeek/Kimi/自定义/mock），均 OpenAI 兼容
+- ✅ **通用 Agent 模式**：ReAct 工具循环（`fs.list/read/search/write/edit`、`shell.run`、`web.fetch`）+ skill 注册表（仓库根与 `skills/` 下的 SKILL.md）+ 专家子 agent（researcher/coder/reviewer/writer/math-modeler，白名单强制、深度上限 2）；副作用步逐个审批，批准后断点续跑
 - ✅ jev 场景闭环：决策→起草→排序→fill-only 填入→审计，含工具契约、动作级审批、安全重试、异步 run/resume、planner/verifier/预算/低置信升级/长期记忆（agent framework v3）
 - ✅ 真实桌面模式：剪贴板读写（Windows），读对方消息 → 写回复到剪贴板，fill-only
 - ❌ 不自动发送消息、不碰支付、不接真实聊天软件；屏幕读取因安全策略禁用
@@ -27,11 +28,11 @@ npm start
 
 自定义端口：`MOYU_PORT=3081 node server.js`
 
-运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 180 项）：
+运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 198 项）：
 
 ```bash
 npm test
-npm run eval   # 任务级 eval（10 例，mock 离线跑完整 run；不进 npm test）
+npm run eval   # 任务级 eval（14 例，mock 离线跑完整 run；不进 npm test）
 ```
 
 测试在独立端口拉起真实 server 子进程，覆盖访问控制、审批凭证、方案数据与计划生成，结束后自动清理，无需手动启动服务。
@@ -46,7 +47,7 @@ npm run eval   # 任务级 eval（10 例，mock 离线跑完整 run；不进 npm
 | **课程表** | 七周日视图（节次 × 星期）、单双周过滤、当前/下节课、连续空闲窗口、课程增删改、学期设置、JSON/ICS 导入、导出日历、上课提醒、独立自检 |
 | 刷课 / jev / 毕设竞赛 | 各版块六项 + 与模板复用关系 + GitHub 选型表 |
 | 会话 / 计划 | 选版块 → 生成模拟命令链 → 审批门禁（gate）演示 |
-| **自动执行** | 选模型 + 填会话快照 → 跑 agent loop → 看决策/候选/填入/轨迹/异常；含历史运行 |
+| **自动执行** | 选模型 + 模式（工作流/通用 Agent）+ 专家 + 预载 skill → 跑 agent → 看每步思考/动作/观察与最终答案；副作用步在气泡里批准续跑；含历史运行 |
 | **真实桌面模式** | 顶部勾选「真实桌面」：先复制对方消息 → 点发送 → 工具读剪贴板 → 决策起草 → **回复写入剪贴板**，用户自行粘贴；不自动发送 |
 | 开源选型 | 全部候选项目，可按关键词过滤 |
 | 环境档案 | 查看/编辑本地档案 `data/profile.local.json`（gitignored）（保存时后端强制脱敏清洗） |
@@ -63,13 +64,16 @@ npm run eval   # 任务级 eval（10 例，mock 离线跑完整 run；不进 npm
 | POST | `/api/plan` | `{sectionId, task}` → 模拟计划与审批 gate |
 | GET | `/api/models` `/api/tools` | 模型预设（含 key 就绪状态）/ 工具注册表 |
 | DELETE | `/api/agent/runs/:id` `/api/agent/runs` | 删除单条 / 清空全部会话 |
-| POST | `/api/agent/run` | `{preset, task, approvalToken, planner?, memory?, remember?, budget?, ...}` → 同步兼容入口，落盘轨迹 |
+| POST | `/api/agent/run` | `{preset, task, approvalToken, mode?, goal?, expert?, skills?, planner?, memory?, remember?, budget?, ...}` → 同步兼容入口，落盘轨迹 |
 | POST | `/api/agent/runs` | 异步创建 run，202 返回状态；进度走 state 轮询或 SSE |
 | GET | `/api/agent/runs/:id/state` / `/events` | 状态机快照 / SSE 事件流（回放 trace + 增量） |
 | POST | `/api/agent/runs/:id/resume` / `/cancel` | 批准待批动作后从拦截步续跑 / 取消运行 |
 | POST | `/api/agent/approval` | `{actions:[{step,tool,args}]}` 或旧 `{steps,task,realMode}` → 一次性 token，绑定动作 digest |
 | GET/POST/DELETE | `/api/agent/memory[/:id]` | 长期记忆增删查（`?q=` 关键词检索、`?kind=` 过滤）；本地 `runs/memory.json` |
 | GET | `/api/agent/memory/meta` | 记忆库存储/容量/TTL 说明 |
+| GET | `/api/agent/tools` | 全部工具契约（jev+工作区+skill+专家统一注册表） |
+| GET | `/api/agent/experts` | 专家注册表（白名单/是否需审批/配置错误） |
+| GET | `/api/agent/skills` | skill 注册表（名称/描述/资源/扫描来源） |
 | GET | `/api/agent/runs` `/api/agent/runs/:id` | 历史运行 / 单次轨迹 |
 | GET | `/api/projects/search?q=` | 全部开源选型，可过滤 |
 | GET | `/api/timetable/meta` | 星期/节次/周次语法/边界说明 |
@@ -159,7 +163,42 @@ node server.js
 - **结构化输出修复**（`lib/structured.js`）：decider/draft/planner 解析失败时把错误与原文片段回喂模型修复一次，仍失败报错/转人工；mock provider 不触发。`repairAttempts` 进 decision 与 usage。
 - **低置信升级**：决策 `confidence` 低于阈值（默认 0.5，`confidenceThreshold` 可配，0 关闭）标记 `needsHuman`，后续副作用步强制 gate 再次确认——初始 run 携带的批准不算复核，resume 批准该动作 digest 后才续跑。规则层高危检测与模型结果取更保守者（danger 取大、任一 ask_human 即 ask_human）。
 - **长期记忆**（`lib/memory.js`）：`runs/memory.json`（gitignored、0600、原子写），条目 `{kind: preference|fact|lesson, text, tags, uses, lastUsedAt}`，容量上限（默认 500）+ TTL（默认 180 天）清理。`memory:true` 时按任务/标签关键词检索 top-k 注入 planner 与 draft 上下文；`remember:true` 时终态沉淀一条脱敏 lesson（只含状态/意图/错误码，不含原文）。前端增强选项内有记忆面板（列表/添加/删除）与 planner/记忆开关。API：`GET/POST/DELETE /api/agent/memory[/:id]`。
-- **任务级 eval**（`eval/cases.json` + `eval/run.js`）：10 例（正常草稿、高危转人工、低置信升级、工具失败不降级、审批 digest 不符、预算超限、planner 非法/正常、记忆注入、结构化修复），mock/fake provider 离线跑完整 run 并断言，`npm run eval` 输出通过率；不进 `npm test`，CI 可单独加一步。
+- **任务级 eval**（`eval/cases.json` + `eval/run.js`）：14 例（正常草稿、高危转人工、低置信升级、工具失败不降级、审批 digest 不符、预算超限、planner 非法/正常、记忆注入、结构化修复、loop 基础/skill/专家/写 gate 续跑），mock/fake provider 离线跑完整 run 并断言，`npm run eval` 输出通过率；不进 `npm test`，CI 可单独加一步。
+
+### 通用 Agent（loop / skill / 专家 / 工作区工具）
+
+`mode:'loop'` 时进入通用 agent（默认 `mode:'workflow'` 保持 jev 固定链兼容）：
+
+```
+目标 goal ─▶ loop（lib/loop.js）：模型每轮输出 {action:{tool,args}} 或 {final:{answer}}
+              │ observation 回喂；结构化修复一次 + 非法输出自纠一轮
+              ├─ 工具注册表（lib/registry.js）：jev + 工作区 + skill + 专家统一契约
+              ├─ 工作区工具（lib/workspace-tools.js）：fs.list/read/search（只读）
+              │    fs.write/edit、shell.run（副作用，digest gate 逐个批准）
+              │    web.fetch（https + SSRF 防护）
+              ├─ skill（lib/skills.js）：skill.list / skill.<name> 注入指令文本
+              ├─ 专家（lib/experts.js）：expert.<name> 子 loop，白名单强制
+              └─ 记忆/预算/取消/异步 resume/trace 脱敏与 workflow 共用同一引擎
+```
+
+- **工作区 jail**：默认仓库根，`MOYU_WORKSPACE_DIR` 可改。路径 realpath 校验防符号链接逃逸；密钥类文件（`.env*`、`*.pem/*.key`、`id_rsa*`、`credentials*`、`*secret*`、`.ssh/.aws/.gnupg`、`lms-credentials.json`、`profile.local.json`）拒绝读/写；`.git` 拒绝写入。`shell.run` 不是沙箱——批准即以本机用户权限执行，故危险模式（`rm -rf /`、格式化、关机、fork bomb、下载脚本直跑等）硬拒绝，子进程环境剥离 `*_KEY/*_TOKEN/*_SECRET` 等变量，超时与输出截断。`web.fetch` 仅 https，DNS 解析后全部 IP 须为公网，重定向逐跳复检，大小/超时上限。
+- **Skill**：扫描仓库根 `SKILL.md`（如 jupyter-lab-report）、`skills/*/SKILL.md`（内置 deep-research 示例）、`MOYU_SKILLS_DIR`（冒号分隔多目录）。`skill.<name>` 只返回包裹来源标注的指令文本（截断 12000 字符）+ 资源清单，**不执行 skill 内脚本**——脚本只能经 `shell.run` 且需审批；skill 文本视为不可信指令来源，与系统/用户指令冲突时以后者为准。`opts.skills` 可预载进 system prompt。
+- **专家**：内置 researcher（只读调研）/ coder / reviewer / writer / math-modeler（数学建模），各带角色 prompt 与工具白名单；`data/experts.local.json`（gitignored）可新增/覆盖，引用未知工具的条目跳过并报告。白名单含副作用工具的专家，`expert.<name>` 委派本身需审批（digest 绑定 task/context），子 run 内写入在委派范围内执行并回摘要；只读专家免审批。嵌套深度上限 2，depth=2 不再提供 `expert.*`。子 run 的模型调用计入父预算，signal 透传；专家可声明 `modelPreset`，服务端按预设重建 provider（key 仍只从环境变量）。
+- **使用示例**：
+
+  ```bash
+  # 前端：增强选项里切「通用 Agent」，可选专家与预载 skill，输入目标发送；
+  # 写入/命令步会在气泡里停下等你批准具体动作，批准后自动续跑。
+  # API（先 GET / 取 token）：
+  curl -X POST localhost:3080/api/agent/runs -H "X-Moyu-Token: $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d '{"preset":"mock","mode":"loop","goal":"看看工作区结构并汇总","skills":["deep-research"]}'
+  curl localhost:3080/api/agent/tools -H "X-Moyu-Token: $TOKEN"
+  # 进程内：
+  node -e "const a=require('./lib/agent'),{makeProvider}=require('./lib/models');\
+    a.run(makeProvider({preset:'mock'}),{mode:'loop',goal:'请委派专家调研工作区'})\
+     .then(r=>console.log(r.status,r.answer))"
+  ```
 
 落地设计见 `../designs/摸鱼Agent-四版块落地-harness-design-v2.md`。P0 已完成：
 
@@ -243,8 +282,13 @@ moyu-agent-workbench/
   lib/structured.js       # 结构化输出解析 + 一次修复
   eval/cases.json         # 任务级 eval 用例集（npm run eval）
   eval/run.js             # eval runner（mock 离线断言通过率）
-  lib/jev-tools.js        # 工具契约注册表（schema/risk/幂等/审批/超时元数据）
-  lib/jev-tools.js        # jev 男女朋友场景工具集（fill-only）
+  lib/registry.js         # 统一工具注册表（jev+工作区+skill+专家）
+  lib/loop.js             # 通用 agent loop（ReAct 工具循环）
+  lib/workspace-tools.js  # fs/shell/web 工具（jail/密钥拒绝/SSRF 防护）
+  lib/skills.js           # skill 发现与 skill.<name> 工具（只注入指令）
+  lib/experts.js          # 专家子 agent（白名单/深度上限/委派审批）
+  skills/deep-research/   # 内置示例 skill
+  lib/jev-tools.js        # jev 回复场景工具集 + 契约校验器（fill-only）
   lib/decider.js          # 可插拔决策器（mock/llm/anyjev）
   lib/course.js           # 刷课能力层（平台识别/进度机/断点/验证码/边界）
   lib/homework.js         # 作业能力层（notebook SOP/脱敏/追溯）
@@ -267,6 +311,7 @@ moyu-agent-workbench/
   test/core.test.js       # 核心逻辑单测（extractJson/清洗/门禁/脱敏）
   test/agent-v2.test.js   # agent v2（契约/digest/重试/取消/异步/resume/SSE）
   test/agent-v3.test.js   # agent v3（planner/verifier/预算/修复/低置信/记忆/重规划）
+  test/agent-loop.test.js # 通用 agent（loop/jail/gate/skill/专家/SSRF/预算/取消/HTTP）
   test/http.test.js       # HTTP 集成测试（访问控制/审批凭证/方案数据）
   test/p0.test.js         # P0 专项（决策器/两道询问门禁）
   test/p1.test.js         # P1 专项（平台识别/进度机/验证码/核验三态）
@@ -291,6 +336,7 @@ moyu-agent-workbench/
 - **高危强拦**：决策为 `ask_human`（转账/验证码/密码等）时，服务端拒绝一切写入（填入/写剪贴板），即使持有有效审批凭证。
 - **副作用工具强制 gate**：即便自定义 plan 把 `jev.fill`/`desktop.writeClipboard` 标为 `gate:false`，服务端也会改回 gate 并要求审批。
 - **决策工具禁降级**：决策模型调用失败不再静默转 mock（mock 高危判断仅靠关键词会漏判），而是失败转人工。
+- **通用 agent 边界**：工作区路径 jail + 密钥文件拒绝 + `.git` 禁写；`shell.run` 非沙箱，危险模式硬拒绝且环境剥离密钥变量，批准前请看清命令；`web.fetch` 做 SSRF 防护（https only、私网/loopback 拒绝、重定向复检）；skill 指令为不可信文本，不自动执行其脚本；专家白名单强制、嵌套深度 ≤2，含副作用白名单的委派本身需审批。loop 的 answer/每步 thought/observation 落盘默认脱敏，awaiting_approval 的恢复状态含历史原文（本地 0600 + TTL，终态抹除）。
 - **不降级**：非决策工具失败也不再降级为 mock——失败即 `failed` 并保留 trace，避免模拟结果冒充 live。重试仅限幂等工具 + 可重试错误（网络/超时/429/5xx）；副作用工具绝不自动重试。
 
 ### 数据单一事实源
@@ -303,4 +349,4 @@ moyu-agent-workbench/
 - 运行记录有保留期与上限：默认 7 天 / 最多 100 个 run，可用 `MOYU_RUN_TTL_DAYS`、`MOYU_RUN_MAX` 调整（设为 0 关闭）。
 - **课表属个人数据**：含作息、教室与教师，`data/timetable.json` 默认被 `.gitignore` 忽略；接口同样受 Host/Origin/token 三重防护，不联网、不上传。
 - `data/profile.example.json` 是可分享的占位模板；运行时档案 `data/profile.local.json` 已被 gitignore，不应提交；`pack` 语义上不带出凭据引用清单。
-- 本工作台不会主动访问外部网络；仅在选择 live 模型时由服务端按环境变量中的 key 调用对应 API。
+- 本工作台默认不主动访问外部网络；仅在选择 live 模型时调用对应 API，或通用 agent 模式下模型调用 `web.fetch` 时抓取 https 页面（SSRF 防护见上）。

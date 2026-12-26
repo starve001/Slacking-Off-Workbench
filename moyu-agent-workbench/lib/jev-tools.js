@@ -283,4 +283,4 @@ function listTools() {
   }));
 }
 
-module.exports = { tools, listTools, validateArgs, actionDigest, canonicalize, ToolArgError };
+module.exports = { tools, listTools, validateArgs, validateValue, actionDigest, canonicalize, ToolArgError };
