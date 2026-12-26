@@ -4,51 +4,54 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="color-scheme" content="dark" />
-<title>摸鱼Agent工作台 · 课程表 + 四版块 + 找羊毛 + 学习通课程</title>
+<title>摸鱼 Agent · 通用 AI Agent 工作台</title>
 <!-- Anti-FOUC：在首帧前锁定深色，避免原生控件/滚动条闪白 -->
 <script>try{document.documentElement.style.colorScheme='dark'}catch(e){}</script>
 <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
 <div class="app">
-  <!-- 左侧：五个平级入口（课程表 + 四版块） + 会话列表 + 次要工具 -->
-  <aside class="sidebar">
+  <!-- 左侧：新建会话 + 会话列表为主，版块退到下方「工具箱」 -->
+  <aside class="sidebar" id="sidebar" aria-label="会话与工具箱">
     <div class="brand">
-      <div class="brand-mark">M</div>
+      <div class="brand-mark" aria-hidden="true">M</div>
       <div class="brand-text">
-        <div class="brand-name">摸鱼Agent工作台</div>
-        <div class="brand-sub">课程表 · 四版块 · 找羊毛 · 学习通 · v<span id="ver">—</span></div>
+        <div class="brand-name">摸鱼 Agent</div>
+        <div class="brand-sub">通用 AI Agent · v<span id="ver">—</span></div>
       </div>
+      <button class="icon-btn sidebar-close" id="sidebar-close" type="button" aria-label="关闭侧栏">×</button>
     </div>
 
     <div class="today-line" id="today-line" hidden></div>
 
-    <button class="new-chat" id="new-chat">＋ 新建会话</button>
+    <button class="new-chat" id="new-chat" type="button">＋ 新建会话</button>
 
-    <div class="side-label">工作区 · 平级</div>
-    <nav class="section-nav" id="section-nav"></nav>
-
-    <div class="side-label">会话 · 回复建议 <button class="clear-runs" id="clear-runs" title="删除全部会话">清空</button></div>
-    <div class="session-list" id="session-list">
-      <div class="side-empty">暂无会话，发一条消息开始</div>
+    <div class="side-label">会话 <button class="clear-runs" id="clear-runs" type="button" title="删除全部会话" aria-label="清空全部会话">清空</button></div>
+    <div class="session-list" id="session-list" aria-label="历史会话">
+      <div class="skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
     </div>
+
+    <div class="side-label toolbox-label">工具箱</div>
+    <nav class="section-nav" id="section-nav" aria-label="工具箱版块"></nav>
 
     <div class="side-foot">
-      <button class="foot-btn" data-drawer="sections">▦ 版块方案</button>
-      <button class="foot-btn" data-drawer="projects">◎ 开源选型</button>
-      <button class="foot-btn" data-drawer="profile">⚙ 环境档案</button>
-      <button class="foot-btn" data-drawer="health">✓ 体检</button>
+      <button class="foot-btn" data-drawer="sections" type="button">▦ 版块方案</button>
+      <button class="foot-btn" data-drawer="projects" type="button">◎ 开源选型</button>
+      <button class="foot-btn" data-drawer="profile" type="button">⚙ 环境档案</button>
+      <button class="foot-btn" data-drawer="health" type="button">✓ 体检</button>
     </div>
   </aside>
+  <div class="scrim" id="scrim" hidden></div>
 
-  <!-- 中间舞台：按版块切换主视图 -->
+  <!-- 中间舞台：默认通用 Agent 对话，工具箱版块切换主视图 -->
   <div class="stage">
-    <!-- 视图 A：回复建议（保留原有对话式界面） -->
+    <!-- 视图 A：Agent 对话（通用 Agent 默认；回复工作流为模式切换） -->
     <main class="chat" id="chat-view">
       <header class="chat-head">
+        <button class="icon-btn sidebar-toggle" id="sidebar-toggle" type="button" aria-label="打开侧栏" aria-expanded="false" aria-controls="sidebar">☰</button>
         <div class="chat-title" id="chat-title">新会话</div>
         <div class="head-actions">
-          <select id="model-select" title="选择底层模型"></select>
+          <select id="model-select" title="选择底层模型" aria-label="选择底层模型"></select>
           <input id="model-id" class="head-input" type="text" placeholder="模型ID(可选)" aria-label="覆盖默认模型 ID" title="覆盖预设默认模型，如 hunyuan-pro / qwen-plus / glm-4-flash" />
           <input id="base-url" class="head-input" type="text" placeholder="API地址(custom用)" aria-label="自定义 API 地址" title="custom 预设必填，如 http://127.0.0.1:11434/v1" />
           <span class="mode-pill" id="mode-pill">mock</span>
@@ -57,69 +60,73 @@
 
       <div class="messages" id="messages">
         <div class="welcome" id="welcome">
-          <div class="welcome-logo">M</div>
-          <h1>我是摸鱼Agent</h1>
-          <p>输入一段对话内容，我会用 <b>Jev 决策</b> 判断意图与风险，起草候选回复，并<b>只填入输入框、不自动发送</b>。</p>
+          <div class="welcome-logo" aria-hidden="true">M</div>
+          <h1>有什么可以帮你？</h1>
+          <p>我是通用 Agent，可以调用<b>工具、Skill 与专家子 agent</b> 完成任务；读文件与搜索直接执行，<b>写文件与运行命令会先请你批准</b>。</p>
           <div class="examples">
-            <button class="example" data-text="对方说：周末有空吗？晚上一起吃饭？">周末有空吗？一起吃饭？</button>
-            <button class="example" data-text="对方说：帮我把 500 块转账过去，验证码发我">对方要我转账 500（高危）</button>
-            <button class="example" data-text="对方说：你为什么不理我，我有点难过">对方情绪低落，怎么回？</button>
+            <button class="example" type="button" data-text="读一下 README，总结这个项目的结构和主要功能">读一下 README 总结项目结构</button>
+            <button class="example" type="button" data-expert="math-modeler" data-text="用 math-modeler 专家拆解一道数学建模题：先给建模思路、变量定义和求解步骤">用 math-modeler 专家拆解一道建模题</button>
+            <button class="example" type="button" data-skill="jupyter-lab-report" data-text="加载 jupyter-lab-report skill，帮我规划一份实验报告的结构与步骤">加载 jupyter-lab-report skill 规划实验报告</button>
           </div>
         </div>
       </div>
 
       <div class="composer">
         <div class="composer-inner">
-          <!-- 真实桌面已从顶部主界面降级到此处：可选 / 实验性，默认关闭 -->
-          <details class="enhance-panel" id="enhance-panel">
-            <summary>增强选项 · 通用 Agent 模式 / 专家 / Skill · 真实桌面剪贴板桥接 · Planner · 长期记忆</summary>
-            <div class="enhance-body">
-              <div class="enhance-note">如需与真实聊天窗口联动，可开启剪贴板桥接；当前环境不支持读屏与自动发送。</div>
-              <label class="desktop-toggle"><input type="checkbox" id="real-mode" /> 启用剪贴板桥接（真实桌面 · 实验性，默认关闭）</label>
-              <label class="clipboard-hint" id="clipboard-hint" style="display:none">已开启：请先复制对方消息，回复将写入剪贴板，由你自行粘贴发送。</label>
-              <div class="agent-mode-row">
-                <label>运行模式
-                  <select id="agent-mode" aria-label="运行模式">
-                    <option value="workflow" selected>工作流（jev 回复链）</option>
-                    <option value="loop">通用 Agent（工具循环）</option>
-                  </select>
-                </label>
-                <label>专家
-                  <select id="agent-expert" aria-label="专家"><option value="">无（主 agent）</option></select>
-                </label>
-              </div>
-              <div class="agent-skills">
-                <span class="muted small">预载 Skill（通用 Agent 模式）：</span>
-                <span id="agent-skills-list" class="muted small">加载中…</span>
-              </div>
-              <div class="enhance-note">通用 Agent 可调用工作区文件 / shell / 网页 / skill / 专家子 agent；写入与命令执行仍需逐个批准。</div>
-              <label class="desktop-toggle"><input type="checkbox" id="opt-planner" /> Planner 规划（模型选工具组计划，副作用步仍需审批）</label>
-              <label class="desktop-toggle"><input type="checkbox" id="opt-memory" /> 注入相关记忆（偏好/事实/经验）</label>
-              <label class="desktop-toggle"><input type="checkbox" id="opt-remember" /> 运行后沉淀经验（脱敏 lesson）</label>
-              <div class="memory-panel">
-                <div class="memory-head">长期记忆 <span class="muted small">本地保存，默认不注入</span></div>
-                <div id="memory-list" class="memory-list"><div class="muted small">加载中…</div></div>
-                <div class="memory-add">
-                  <select id="memory-kind" aria-label="记忆类型">
-                    <option value="preference">偏好</option>
-                    <option value="fact">事实</option>
-                    <option value="lesson">经验</option>
-                  </select>
-                  <input id="memory-text" type="text" placeholder="如：回复尽量简短，别用表情包" aria-label="记忆内容" />
-                  <input id="memory-tags" type="text" placeholder="标签,逗号分隔" aria-label="记忆标签" />
-                  <button class="btn" id="memory-add-btn" type="button">添加</button>
-                </div>
+          <textarea id="input" rows="2" aria-label="描述任务，或输入对话内容" placeholder="描述一个任务…（Enter 发送，Shift+Enter 换行）"></textarea>
+
+          <!-- 高级选项：Planner / 记忆 / 剪贴板桥接，默认收起 -->
+          <div class="advanced-panel" id="advanced-panel" hidden>
+            <div class="advanced-grid">
+              <label class="desktop-toggle"><input type="checkbox" id="opt-planner" /> Planner 规划<span class="muted">模型选工具组计划，副作用步仍需审批</span></label>
+              <label class="desktop-toggle"><input type="checkbox" id="opt-memory" /> 注入相关记忆<span class="muted">偏好 / 事实 / 经验</span></label>
+              <label class="desktop-toggle"><input type="checkbox" id="opt-remember" /> 运行后沉淀经验<span class="muted">脱敏 lesson</span></label>
+              <label class="desktop-toggle"><input type="checkbox" id="real-mode" /> 剪贴板桥接<span class="muted">真实桌面 · 实验性，默认关闭</span></label>
+            </div>
+            <label class="clipboard-hint" id="clipboard-hint" style="display:none">已开启：请先复制对方消息，回复将写入剪贴板，由你自行粘贴发送。</label>
+            <div class="memory-panel">
+              <div class="memory-head">长期记忆 <span class="muted small">本地保存，默认不注入</span></div>
+              <div id="memory-list" class="memory-list"><div class="muted small">加载中…</div></div>
+              <div class="memory-add">
+                <select id="memory-kind" aria-label="记忆类型">
+                  <option value="preference">偏好</option>
+                  <option value="fact">事实</option>
+                  <option value="lesson">经验</option>
+                </select>
+                <input id="memory-text" type="text" placeholder="如：回复尽量简短，别用表情包" aria-label="记忆内容" />
+                <input id="memory-tags" type="text" placeholder="标签,逗号分隔" aria-label="记忆标签" />
+                <button class="btn" id="memory-add-btn" type="button">添加</button>
               </div>
             </div>
-          </details>
+          </div>
 
-          <textarea id="input" rows="2" aria-label="输入对话内容或任务描述" placeholder="输入对话内容，或描述任务…（Enter 发送，Shift+Enter 换行）"></textarea>
           <div class="composer-bar">
-            <label class="auto-approve"><input type="checkbox" id="auto-approve" checked /> 自动通过审批门禁</label>
-            <button class="send" id="send">发送 ▶</button>
+            <div class="toolbar-left">
+              <input type="hidden" id="agent-mode" value="loop" />
+              <div class="segmented" role="group" aria-label="运行模式">
+                <button class="seg-btn active" id="mode-loop" type="button" data-mode="loop" aria-pressed="true">通用 Agent</button>
+                <button class="seg-btn" id="mode-workflow" type="button" data-mode="workflow" aria-pressed="false">回复工作流</button>
+              </div>
+              <label class="toolbar-select">
+                <span class="sr-only">专家</span>
+                <select id="agent-expert" aria-label="专家"><option value="">主 agent</option></select>
+              </label>
+              <details class="skills-menu" id="skills-menu">
+                <summary aria-label="预载 Skill 多选">Skill<span class="skills-count" id="skills-count" hidden>0</span></summary>
+                <div class="skills-popover">
+                  <div class="skills-popover-title">预载 Skill</div>
+                  <div id="agent-skills-list" class="skills-chips"><span class="muted small">加载中…</span></div>
+                </div>
+              </details>
+              <button class="toolbar-btn" id="advanced-toggle" type="button" aria-expanded="false" aria-controls="advanced-panel">高级</button>
+            </div>
+            <div class="toolbar-right">
+              <label class="auto-approve" id="auto-approve-wrap" hidden><input type="checkbox" id="auto-approve" checked /> 自动通过审批门禁</label>
+              <button class="send" id="send" type="button" aria-label="发送">发送</button>
+            </div>
           </div>
         </div>
-        <div class="disclaimer" id="disclaimer">方案原型 · 不自动发送消息 · 不碰支付 · 不接真实聊天软件</div>
+        <div class="disclaimer" id="disclaimer">通用 Agent · 写文件与运行命令需逐个批准 · 批准绑定具体动作</div>
       </div>
     </main>
 
@@ -137,10 +144,10 @@
   </div>
 
   <!-- 右侧：全局抽屉（选型总表 / 环境档案 / 体检） -->
-  <aside class="drawer" id="drawer">
+  <aside class="drawer" id="drawer" aria-label="详情抽屉">
     <div class="drawer-head">
       <div class="drawer-title" id="drawer-title">版块方案</div>
-      <button class="drawer-close" id="drawer-close">×</button>
+      <button class="drawer-close" id="drawer-close" type="button" aria-label="关闭抽屉">×</button>
     </div>
     <div class="drawer-body" id="drawer-body"></div>
   </aside>

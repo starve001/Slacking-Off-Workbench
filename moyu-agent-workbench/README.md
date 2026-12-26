@@ -47,8 +47,9 @@ npm run eval   # 任务级 eval（14 例，mock 离线跑完整 run；不进 npm
 | **课程表** | 七周日视图（节次 × 星期）、单双周过滤、当前/下节课、连续空闲窗口、课程增删改、学期设置、JSON/ICS 导入、导出日历、上课提醒、独立自检 |
 | 刷课 / jev / 毕设竞赛 | 各版块六项 + 与模板复用关系 + GitHub 选型表 |
 | 会话 / 计划 | 选版块 → 生成模拟命令链 → 审批门禁（gate）演示 |
-| **自动执行** | 选模型 + 模式（工作流/通用 Agent）+ 专家 + 预载 skill → 跑 agent → 看每步思考/动作/观察与最终答案；副作用步在气泡里批准续跑；含历史运行 |
-| **真实桌面模式** | 顶部勾选「真实桌面」：先复制对方消息 → 点发送 → 工具读剪贴板 → 决策起草 → **回复写入剪贴板**，用户自行粘贴；不自动发送 |
+| **通用 Agent（默认界面）** | 打开即 Agent 对话：输入框工具栏切换模式（通用 Agent / 回复工作流）、选专家、预载 skill；每步以可折叠步骤卡呈现思考/参数/观察，最终答案突出显示；副作用步弹批准卡（动作 + 参数 + digest）批准后续跑；模式/专家/skill 选择持久化；窄屏侧栏可折叠 |
+| 工具箱 | 左侧下方分组：课程表 / 刷课 / 作业 / 毕设竞赛 / 找羊毛 / 学习通课程，功能不变 |
+| **真实桌面模式** | 输入框「高级」里勾选剪贴板桥接：先复制对方消息 → 点发送 → 工具读剪贴板 → 决策起草 → **回复写入剪贴板**，用户自行粘贴；不自动发送 |
 | 开源选型 | 全部候选项目，可按关键词过滤 |
 | 环境档案 | 查看/编辑本地档案 `data/profile.local.json`（gitignored）（保存时后端强制脱敏清洗） |
 | 体检 | 模拟 `doctor`，检测 `REPLACE-*` 占位档案并判 DEGRADED |
@@ -162,12 +163,12 @@ node server.js
 - **预算**：`budget:{maxSteps, maxDurationMs, maxModelCalls}`，引擎包装 `provider.chat` 计数（planner/decider/draft/修复全计入；anyjev 不走 chat 不计数），超限 `failed` + `BUDGET_EXCEEDED`，`record.usage` 记录 stepsExecuted/modelCalls/repairAttempts/durationMs。
 - **结构化输出修复**（`lib/structured.js`）：decider/draft/planner 解析失败时把错误与原文片段回喂模型修复一次，仍失败报错/转人工；mock provider 不触发。`repairAttempts` 进 decision 与 usage。
 - **低置信升级**：决策 `confidence` 低于阈值（默认 0.5，`confidenceThreshold` 可配，0 关闭）标记 `needsHuman`，后续副作用步强制 gate 再次确认——初始 run 携带的批准不算复核，resume 批准该动作 digest 后才续跑。规则层高危检测与模型结果取更保守者（danger 取大、任一 ask_human 即 ask_human）。
-- **长期记忆**（`lib/memory.js`）：`runs/memory.json`（gitignored、0600、原子写），条目 `{kind: preference|fact|lesson, text, tags, uses, lastUsedAt}`，容量上限（默认 500）+ TTL（默认 180 天）清理。`memory:true` 时按任务/标签关键词检索 top-k 注入 planner 与 draft 上下文；`remember:true` 时终态沉淀一条脱敏 lesson（只含状态/意图/错误码，不含原文）。前端增强选项内有记忆面板（列表/添加/删除）与 planner/记忆开关。API：`GET/POST/DELETE /api/agent/memory[/:id]`。
+- **长期记忆**（`lib/memory.js`）：`runs/memory.json`（gitignored、0600、原子写），条目 `{kind: preference|fact|lesson, text, tags, uses, lastUsedAt}`，容量上限（默认 500）+ TTL（默认 180 天）清理。`memory:true` 时按任务/标签关键词检索 top-k 注入 planner 与 draft 上下文；`remember:true` 时终态沉淀一条脱敏 lesson（只含状态/意图/错误码，不含原文）。前端输入框「高级」面板内有记忆面板（列表/添加/删除）与 planner/记忆开关。API：`GET/POST/DELETE /api/agent/memory[/:id]`。
 - **任务级 eval**（`eval/cases.json` + `eval/run.js`）：14 例（正常草稿、高危转人工、低置信升级、工具失败不降级、审批 digest 不符、预算超限、planner 非法/正常、记忆注入、结构化修复、loop 基础/skill/专家/写 gate 续跑），mock/fake provider 离线跑完整 run 并断言，`npm run eval` 输出通过率；不进 `npm test`，CI 可单独加一步。
 
 ### 通用 Agent（loop / skill / 专家 / 工作区工具）
 
-`mode:'loop'` 时进入通用 agent（默认 `mode:'workflow'` 保持 jev 固定链兼容）：
+`mode:'loop'` 时进入通用 agent（前端默认即 loop；API 不传 `mode` 时仍默认 `workflow`，保持 jev 固定链兼容）：
 
 ```
 目标 goal ─▶ loop（lib/loop.js）：模型每轮输出 {action:{tool,args}} 或 {final:{answer}}
@@ -187,8 +188,8 @@ node server.js
 - **使用示例**：
 
   ```bash
-  # 前端：增强选项里切「通用 Agent」，可选专家与预载 skill，输入目标发送；
-  # 写入/命令步会在气泡里停下等你批准具体动作，批准后自动续跑。
+  # 前端：打开即通用 Agent 对话，工具栏可选专家与预载 skill，输入目标发送；
+  # 写入/命令步会弹批准卡等你批准具体动作，批准后自动续跑。
   # API（先 GET / 取 token）：
   curl -X POST localhost:3080/api/agent/runs -H "X-Moyu-Token: $TOKEN" \
     -H 'Content-Type: application/json' \
