@@ -143,9 +143,15 @@ function makeProvider({ preset, baseUrl, model, apiKey }) {
     return { id: 'mock', label: p.label, model: name || 'mock-echo', mock: true, chat: mockChat, listPresets };
   }
 
-  async function chat(messages, { temperature = 0.7, timeoutMs = 15000 } = {}) {
+  async function chat(messages, { temperature = 0.7, timeoutMs = 15000, signal } = {}) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+    const onExternalAbort = () => ctrl.abort();
+    if (signal) {
+      if (signal.aborted) ctrl.abort();
+      else signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
     try {
       const resp = await fetch(url + '/chat/completions', {
         method: 'POST',
@@ -167,7 +173,19 @@ function makeProvider({ preset, baseUrl, model, apiKey }) {
       const j = JSON.parse(text);
       const content = j.choices?.[0]?.message?.content ?? '';
       return { content, usage: j.usage || null, model: j.model || name };
-    } finally { clearTimeout(timer); }
+    } catch (e) {
+      // 区分外部取消与自身超时：取消不可重试，超时可重试（幂等工具）。
+      if (signal && signal.aborted && !timedOut) {
+        const err = new Error('模型调用已取消'); err.code = 'CANCELLED'; err.retryable = false; throw err;
+      }
+      if (timedOut) {
+        const err = new Error('模型调用超时'); err.code = 'TIMEOUT'; err.retryable = true; throw err;
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
+    }
   }
 
   return { id: preset, label: p.label, model: name, baseUrl: url, mock: false, chat, listPresets };
@@ -175,6 +193,9 @@ function makeProvider({ preset, baseUrl, model, apiKey }) {
 
 /** mock 聊天：根据 system 里的工具指令返回可解析的 JSON，驱动闭环演示 */
 async function mockChat(messages, opts = {}) {
+  if (opts.signal && opts.signal.aborted) {
+    const err = new Error('模型调用已取消'); err.code = 'CANCELLED'; err.retryable = false; throw err;
+  }
   const last = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
   const sys = messages.find((m) => m.role === 'system')?.content || '';
   // 决策型调用：Jev 风格分类/打分

@@ -64,12 +64,12 @@ function enforceHighRisk(d, snapshot) {
 }
 
 /** mock / llm 后端：走现有 provider.chat（保持向后兼容） */
-async function decideViaChat(provider, snapshot, backend) {
+async function decideViaChat(provider, snapshot, backend, signal) {
   const prompt = `你是 jev 决策内核。基于会话快照输出 JSON：{intent, danger(1-9), should_reply_now, best_action(draft|ask_human), confidence}。\n会话：${snapshot || '(无)'}`;
   const r = await provider.chat([
     { role: 'system', content: '你是 jev_decide 决策函数，只输出 JSON，不输出解释。' },
     { role: 'user', content: prompt },
-  ]);
+  ], { signal });
   const parsed = extractJson(r && r.content);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     // 解析失败一律转人工，不猜测
@@ -81,7 +81,13 @@ async function decideViaChat(provider, snapshot, backend) {
 /** anyjev 后端：调用本地 HTTP 服务；不可用则抛错（禁降级） */
 async function decideViaAnyJev(snapshot, cfg) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), cfg.timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, cfg.timeoutMs);
+  const onExternalAbort = () => ctrl.abort();
+  if (cfg.signal) {
+    if (cfg.signal.aborted) ctrl.abort();
+    else cfg.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   try {
     const resp = await fetch(cfg.endpoint.replace(/\/$/, '') + '/decide', {
       method: 'POST',
@@ -94,11 +100,16 @@ async function decideViaAnyJev(snapshot, cfg) {
     // 服务返回 {decision:{...}, level:'L0'|'L2'} 或直接从顶层取字段，兼容两种
     return normalize(json.decision || json, 'anyjev');
   } catch (e) {
+    if (cfg.signal && cfg.signal.aborted && !timedOut) {
+      const err = new Error('决策调用已取消'); err.code = 'CANCELLED'; err.retryable = false; throw err;
+    }
     const err = new Error('AnyJev 决策服务不可用：' + e.message + '（禁止降级为 mock，已转人工）');
-    err.code = 'DECIDER_UNAVAILABLE';
+    err.code = timedOut ? 'TIMEOUT' : 'DECIDER_UNAVAILABLE';
+    err.retryable = timedOut;
     throw err;
   } finally {
     clearTimeout(timer);
+    if (cfg.signal) cfg.signal.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -115,7 +126,7 @@ async function decide(provider, snapshot, options = {}) {
   if (cfg.backend === 'anyjev') {
     d = await decideViaAnyJev(snapshot, cfg);
   } else {
-    d = await decideViaChat(provider, snapshot, cfg.backend);
+    d = await decideViaChat(provider, snapshot, cfg.backend, cfg.signal);
   }
   return enforceHighRisk(d, snapshot);
 }

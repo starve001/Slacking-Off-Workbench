@@ -85,14 +85,14 @@ function originAllowed(req, method) {
 // 后端签发一次性 token 并记录其批准的 step 集合；执行时校验并消费。
 // 注意：这是纵深防御的一层，真正的安全下限是 agent.js 的服务端高危强拦。
 const APPROVAL_TTL_MS = 60_000;
-const approvals = new Map(); // token -> { steps:Set, exp, session }
-function issueApproval(steps, session) {
+const approvals = new Map(); // token -> { approvals:{stepId:digest}, exp, session }
+function issueApproval(approvalsObj, session) {
   const now = Date.now();
   for (const [oldToken, rec] of approvals) {
     if (rec.exp < now) approvals.delete(oldToken);
   }
   const token = crypto.randomBytes(24).toString('hex');
-  approvals.set(token, { steps: new Set(steps), exp: Date.now() + APPROVAL_TTL_MS, session });
+  approvals.set(token, { approvals: approvalsObj, exp: Date.now() + APPROVAL_TTL_MS, session });
   return token;
 }
 function consumeApproval(token, session) {
@@ -101,7 +101,74 @@ function consumeApproval(token, session) {
   approvals.delete(token); // 一次性：无论成功失败都消费，防重放
   if (rec.exp < Date.now()) return null;
   if (rec.session && session && rec.session !== session) return null;
-  return rec.steps;
+  return rec.approvals;
+}
+
+/**
+ * 把审批请求解析为 {stepId: actionDigest}。
+ * - actions:[{step,tool,args}]：服务端按 tool+args 计算 digest（不信任客户端 digest）。
+ * - 旧 steps:[3,5]：按默认计划（task/realMode）生成对应动作 digest；
+ *   run 时计划参数变化则 digest 不匹配，gate 拦截——旧接口也绑定动作。
+ */
+function resolveApprovalActions(body) {
+  const out = {};
+  if (Array.isArray(body.actions)) {
+    for (const a of body.actions.slice(0, 50)) {
+      const step = a && a.step;
+      if (!Number.isInteger(step) || step < 1 || step > 50) continue;
+      if (!jevTools.tools[a.tool]) continue;
+      const args = (a.args && typeof a.args === 'object' && !Array.isArray(a.args)) ? a.args : {};
+      try { jevTools.validateArgs(a.tool, args); } catch (_) { continue; }
+      out[step] = jevTools.actionDigest(a.tool, args);
+    }
+    return out;
+  }
+  const steps = Array.isArray(body.steps)
+    ? [...new Set(body.steps.filter((n) => Number.isInteger(n) && n >= 1 && n <= 50))]
+    : [];
+  const plan = agent.defaultPlan(String(body.task || '').slice(0, 4000), body.realMode === true);
+  for (const stepId of steps) {
+    const step = plan.find((x) => x.id === stepId);
+    if (step) out[stepId] = jevTools.actionDigest(step.tool, step.args);
+  }
+  return out;
+}
+
+/** 按请求体构建 provider（同步/异步/resume 共用）。失败抛带 statusCode 的错误。 */
+function buildProvider(body) {
+  const preset = String(body.preset || 'mock');
+  if (!models.PRESETS[preset]) {
+    const e = new Error(`未知模型预设: ${preset}。可用: ${Object.keys(models.PRESETS).join(', ')}`);
+    e.statusCode = 400; throw e;
+  }
+  let customBaseUrl = '';
+  if (preset === 'custom') {
+    try { customBaseUrl = models.normalizeBaseUrl(body.baseUrl); }
+    catch (err) { err.statusCode = 400; throw err; }
+    if (!customBaseUrl) {
+      const e = new Error('custom 预设需要 http(s) 开头的 baseUrl（如 http://127.0.0.1:11434/v1）。');
+      e.statusCode = 400; throw e;
+    }
+  }
+  let apiKey = process.env[models.PRESETS[preset].env] || '';
+  if (preset === 'custom'
+    && !models.isLoopbackBaseUrl(customBaseUrl)
+    && process.env.MOYU_ALLOW_CUSTOM_KEY_TO_REMOTE !== '1') {
+    apiKey = '';
+  }
+  if (preset !== 'mock' && preset !== 'custom' && !apiKey) {
+    const e = new Error(`服务端未设置环境变量 ${models.PRESETS[preset].env}，无法以 live 模式运行。请在启动服务前设置。`);
+    e.statusCode = 400; throw e;
+  }
+  const provider = models.makeProvider({ preset, baseUrl: customBaseUrl, model: body.model, apiKey });
+  const providerSpec = { preset, model: body.model || null, baseUrl: preset === 'custom' ? customBaseUrl : null };
+  return { provider, providerSpec };
+}
+
+/** 消费 approvalToken -> approvals digest 对象；无 token 返回 {}，无效返回 null。 */
+function approvalsFromBody(body, req) {
+  if (!body.approvalToken) return {};
+  return consumeApproval(body.approvalToken, req.headers['x-moyu-token'] || '');
 }
 
 const MAX_JSON_BODY_BYTES = 1_000_000;
@@ -553,63 +620,27 @@ function handleApi(req, res, url) {
   }
 
   if (p === '/api/agent/approval' && method === 'POST') {
-    // 签发一次性审批凭证。steps 白名单：只接受合法的 gate 步骤 id（1..50 的整数）
+    // 签发一次性审批凭证，绑定具体动作 digest（actions 或旧 steps+默认计划）。
     return readJsonBody(req, (err, body) => {
       if (err) return sendJsonBodyError(res, err);
-      const steps = Array.isArray(body.steps)
-        ? [...new Set(body.steps.filter((n) => Number.isInteger(n) && n >= 1 && n <= 50))]
-        : [];
-      const token = issueApproval(steps, req.headers['x-moyu-token'] || '');
-      return send(res, 200, { token, steps, expiresInMs: APPROVAL_TTL_MS });
+      const approvalsObj = resolveApprovalActions(body);
+      const token = issueApproval(approvalsObj, req.headers['x-moyu-token'] || '');
+      return send(res, 200, {
+        token,
+        steps: Object.keys(approvalsObj).map(Number),
+        actions: Object.entries(approvalsObj).map(([step, digest]) => ({ step: Number(step), digest })),
+        expiresInMs: APPROVAL_TTL_MS,
+      });
     });
   }
   if (p === '/api/agent/run' && method === 'POST') {
+    // 同步兼容入口：等待执行到终态/待批。裸 approvals 不接受，只认一次性 token。
     return readJsonBody(req, async (err, body) => {
       if (err) return sendJsonBodyError(res, err);
       try {
-        const preset = String(body.preset || 'mock');
-        // 校验预设合法性：未知 preset 明确报错，不再回退到 custom
-        if (!models.PRESETS[preset]) {
-          return send(res, 400, { error: `未知模型预设: ${preset}。可用: ${Object.keys(models.PRESETS).join(', ')}` });
-        }
-        // 只有 custom 接受调用方 baseUrl；内置预设忽略该字段并固定官方端点，
-        // 防止把服务端厂商 key 重定向到任意服务器。
-        let customBaseUrl = '';
-        if (preset === 'custom') {
-          try { customBaseUrl = models.normalizeBaseUrl(body.baseUrl); }
-          catch (e) { return send(res, 400, { error: e.message }); }
-          if (!customBaseUrl) {
-            return send(res, 400, { error: 'custom 预设需要 http(s) 开头的 baseUrl（如 http://127.0.0.1:11434/v1）。' });
-          }
-        }
-        // key 只从服务端环境变量取，始终忽略前端传来的任何 apiKey 字段。
-        // custom 的服务端 key 默认只发往本机端点；公网 custom 端点需显式开启
-        // MOYU_ALLOW_CUSTOM_KEY_TO_REMOTE=1，避免前端任意 URL 套走 CUSTOM_API_KEY。
-        let apiKey = process.env[models.PRESETS[preset].env] || '';
-        if (preset === 'custom'
-          && !models.isLoopbackBaseUrl(customBaseUrl)
-          && process.env.MOYU_ALLOW_CUSTOM_KEY_TO_REMOTE !== '1') {
-          apiKey = '';
-        }
-        if (preset !== 'mock' && preset !== 'custom' && !apiKey) {
-          return send(res, 400, { error: `服务端未设置环境变量 ${models.PRESETS[preset].env}，无法以 live 模式运行。请在启动服务前设置。` });
-        }
-        // HTTP API 只接受服务端签发的一次性审批 token。裸 approvals 仅供进程内
-        // 直接调用 agent.run 的测试/CLI 使用，不能经 HTTP 自行伪造批准。
-        const approvalsObj = {};
-        if (body.approvalToken) {
-          const granted = consumeApproval(body.approvalToken, req.headers['x-moyu-token'] || '');
-          if (!granted) {
-            return send(res, 403, { error: '审批凭证无效、已使用或已过期，请重新批准' });
-          }
-          for (const step of granted) approvalsObj[step] = true;
-        }
-        const provider = models.makeProvider({
-          preset,
-          baseUrl: customBaseUrl,
-          model: body.model,
-          apiKey,
-        });
+        const approvalsObj = approvalsFromBody(body, req);
+        if (!approvalsObj) return send(res, 403, { error: '审批凭证无效、已使用或已过期，请重新批准' });
+        const { provider, providerSpec } = buildProvider(body);
         const record = await agent.run(provider, {
           task: body.task,
           realMode: body.realMode === true,
@@ -618,9 +649,32 @@ function handleApi(req, res, url) {
           retry: body.retry,
           timeoutMs: body.timeoutMs,
           runId: body.runId,
+          providerSpec,
         });
         return send(res, 200, record);
-      } catch (e) { return send(res, 400, { error: e.message }); }
+      } catch (e) { return send(res, e.statusCode || 400, { error: e.message, code: e.code }); }
+    });
+  }
+  if (p === '/api/agent/runs' && method === 'POST') {
+    // 异步创建：202 立即返回状态，进度走 SSE / state 轮询。
+    return readJsonBody(req, (err, body) => {
+      if (err) return sendJsonBodyError(res, err);
+      try {
+        const approvalsObj = approvalsFromBody(body, req);
+        if (!approvalsObj) return send(res, 403, { error: '审批凭证无效、已使用或已过期，请重新批准' });
+        const { provider, providerSpec } = buildProvider(body);
+        const state = agent.startRun(provider, {
+          task: body.task,
+          realMode: body.realMode === true,
+          approvals: approvalsObj,
+          maxSteps: body.maxSteps,
+          retry: body.retry,
+          timeoutMs: body.timeoutMs,
+          runId: body.runId,
+          providerSpec,
+        });
+        return send(res, 202, state);
+      } catch (e) { return send(res, e.statusCode || 400, { error: e.message, code: e.code }); }
     });
   }
   if (p === '/api/agent/runs' && method === 'GET') return send(res, 200, agent.listRuns());
@@ -628,13 +682,71 @@ function handleApi(req, res, url) {
     const n = agent.clearRuns();
     return send(res, 200, { cleared: n });
   }
-  if (p.startsWith('/api/agent/runs/') && method === 'GET') {
-    const runRec = agent.getRun(p.split('/')[4]);
-    return runRec ? send(res, 200, runRec) : send(res, 404, { error: 'run not found' });
-  }
-  if (p.startsWith('/api/agent/runs/') && method === 'DELETE') {
-    const ok = agent.deleteRun(p.split('/')[4]);
-    return ok ? send(res, 200, { deleted: true }) : send(res, 404, { error: 'run not found or invalid id' });
+  const runMatch = p.match(/^\/api\/agent\/runs\/([^/]+)(?:\/(state|events|cancel|resume))?$/);
+  if (runMatch) {
+    const runId = decodeURIComponent(runMatch[1]);
+    const action = runMatch[2] || '';
+    if (!action && method === 'GET') {
+      const runRec = agent.getRun(runId);
+      return runRec ? send(res, 200, runRec) : send(res, 404, { error: 'run not found' });
+    }
+    if (!action && method === 'DELETE') {
+      const ok = agent.deleteRun(runId);
+      return ok ? send(res, 200, { deleted: true }) : send(res, 404, { error: 'run not found or invalid id' });
+    }
+    if (action === 'state' && method === 'GET') {
+      const state = agent.getRunState(runId);
+      return state ? send(res, 200, state) : send(res, 404, { error: 'run not found' });
+    }
+    if (action === 'cancel' && method === 'POST') {
+      return readJsonBody(req, (err) => {
+        if (err) return sendJsonBodyError(res, err);
+        const state = agent.cancelRun(runId);
+        return state ? send(res, 200, state) : send(res, 404, { error: 'run not found' });
+      });
+    }
+    if (action === 'resume' && method === 'POST') {
+      return readJsonBody(req, (err, body) => {
+        if (err) return sendJsonBodyError(res, err);
+        try {
+          const approvalsObj = approvalsFromBody(body, req);
+          if (!approvalsObj) return send(res, 403, { error: '审批凭证无效、已使用或已过期，请重新批准' });
+          const current = agent.getRunState(runId);
+          if (!current) return send(res, 404, { error: 'run not found' });
+          // provider 按请求体或落盘 providerSpec 重建（key 仍只从环境变量取）。
+          const spec = body.preset ? body : { ...(current.providerSpec || {}), preset: (current.providerSpec || {}).preset || 'mock' };
+          const { provider } = buildProvider(spec);
+          const state = agent.resumeRun(provider, runId, { approvals: approvalsObj });
+          return send(res, 202, state);
+        } catch (e) {
+          const code = e.code === 'RUN_NOT_FOUND' ? 404 : e.code === 'RUN_NOT_RESUMABLE' || e.code === 'RUN_BUSY' ? 409 : (e.statusCode || 400);
+          return send(res, code, { error: e.message, code: e.code });
+        }
+      });
+    }
+    if (action === 'events' && method === 'GET') {
+      const state = agent.getRunState(runId);
+      if (!state) return send(res, 404, { error: 'run not found' });
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-store',
+        Connection: 'keep-alive',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+      });
+      const writeEvent = (event) => {
+        try { res.write(`data: ${JSON.stringify(event)}\n\n`); } catch (_) {}
+      };
+      // 先回放已有 trace 与当前状态，再订阅增量。
+      for (const item of state.trace || []) writeEvent({ type: 'trace', event: item });
+      writeEvent({ type: 'status', state });
+      const unsubscribe = agent.subscribe(runId, writeEvent);
+      const heartbeat = setInterval(() => { try { res.write(': ping\n\n'); } catch (_) {} }, 15000);
+      heartbeat.unref?.();
+      req.on('close', () => { clearInterval(heartbeat); unsubscribe(); });
+      return;
+    }
+    return send(res, 404, { error: 'api not found' });
   }
 
   if (p === '/api/projects/search' && method === 'GET') {

@@ -9,7 +9,7 @@
 - ✅ **找羊毛**：只读巡查好价/羊毛/AI 额度（V2EX 优惠信息官方 API、爱Q生活网公开列表、什么值得买全部好价），关注关键词命中优先、新鲜度过滤、同款去重、价值打分排序；不登录、不下单、不领券
 - ✅ **课程表**：周视图、单双周、当前/下节课、冲突检测、连续空闲窗口、ICS 日历导入导出、今日摘要与上课提醒（纯本地，不登录教务系统）
 - ✅ 可替换大模型：9 个预设（腾讯混元 Hy4/智谱/硅基流动/火山方舟/通义/DeepSeek/Kimi/自定义/mock），均 OpenAI 兼容
-- ✅ jev 场景闭环：决策→起草→排序→fill-only 填入→审计，含 gate 审批、重试/降级
+- ✅ jev 场景闭环：决策→起草→排序→fill-only 填入→审计，含工具契约、动作级审批、安全重试、异步 run/resume（agent framework v2）
 - ✅ 真实桌面模式：剪贴板读写（Windows），读对方消息 → 写回复到剪贴板，fill-only
 - ❌ 不自动发送消息、不碰支付、不接真实聊天软件；屏幕读取因安全策略禁用
 - ❌ 不登录教务系统、不爬取、不代抢课；课程表数据只存本机
@@ -27,7 +27,7 @@ npm start
 
 自定义端口：`MOYU_PORT=3081 node server.js`
 
-运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 148 项）：
+运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 159 项）：
 
 ```bash
 npm test
@@ -62,7 +62,11 @@ npm test
 | POST | `/api/plan` | `{sectionId, task}` → 模拟计划与审批 gate |
 | GET | `/api/models` `/api/tools` | 模型预设（含 key 就绪状态）/ 工具注册表 |
 | DELETE | `/api/agent/runs/:id` `/api/agent/runs` | 删除单条 / 清空全部会话 |
-| POST | `/api/agent/run` | `{preset, task, approvalToken, ...}` → 真实 agent loop 闭环，落盘轨迹 |
+| POST | `/api/agent/run` | `{preset, task, approvalToken, ...}` → 同步兼容入口，落盘轨迹 |
+| POST | `/api/agent/runs` | 异步创建 run，202 返回状态；进度走 state 轮询或 SSE |
+| GET | `/api/agent/runs/:id/state` / `/events` | 状态机快照 / SSE 事件流（回放 trace + 增量） |
+| POST | `/api/agent/runs/:id/resume` / `/cancel` | 批准待批动作后从拦截步续跑 / 取消运行 |
+| POST | `/api/agent/approval` | `{actions:[{step,tool,args}]}` 或旧 `{steps,task,realMode}` → 一次性 token，绑定动作 digest |
 | GET | `/api/agent/runs` `/api/agent/runs/:id` | 历史运行 / 单次轨迹 |
 | GET | `/api/projects/search?q=` | 全部开源选型，可过滤 |
 | GET | `/api/timetable/meta` | 星期/节次/周次语法/边界说明 |
@@ -132,6 +136,15 @@ node server.js
 不设 key 时选 live 预设会返回 400 并提示缺哪个环境变量；mock 预设离线可跑。详见 `docs/自动执行方案.md`。
 
 ## P0：真实决策内核 + 两道询问门禁
+
+### Agent 框架 v2（工具契约 / 异步状态机）
+
+- **工具契约**：`lib/jev-tools.js` 每个工具声明 `kind/risk/sideEffect/idempotent/requiresApproval/timeoutMs/inputSchema/output`；引擎读元数据做门禁、参数校验（执行前、不可重试）、重试与超时，不再硬编码工具名集合。`GET /api/tools` 返回契约元数据。
+- **取消**：`agent.run/startRun` 支持 `AbortSignal`，透传到模型/决策 fetch；超时真正 abort 底层请求。取消后状态 `cancelled`。
+- **异步 run**：`POST /api/agent/runs` 立即 202，后台执行；状态机 `queued/running/awaiting_approval/done/failed/cancelled` 落盘 `runs/<id>.state.json`（原子写、0600）。`GET .../state` 轮询、`GET .../events` SSE（回放+增量，断开清理监听）、`POST .../cancel` 取消。
+- **Resume**：gate 拦截保存 plan/ctx/已完成步/trace；批准待批动作（digest）后 `POST .../resume` 从拦截步继续，不重跑已完成步。恢复状态含 ctx 原文（snapshot/drafts），仅本地 0600 + TTL 清理；终态后 ctx 原文抹除。
+- **落盘脱敏**：`runs/<id>.trace.json` 中 drafts/ranked/filled 默认 `[redacted]`（`MOYU_AUDIT_FULL=1` 才落明文）；`run()` 返回值与进程内 `state.result` 保留完整内容供前端展示，重启后读到的是脱敏版。每步 trace 含 `durationMs`，record 含 `startedAt/finishedAt/budget`。
+- **后续路线（本轮未做）**：planner（模型选工具/改计划 + verifier + 步数/token 预算）、长期记忆与上下文窗口管理、任务级 eval 集。地基（契约/审批/异步）先行，planner 不放大风险。
 
 落地设计见 `../designs/摸鱼Agent-四版块落地-harness-design-v2.md`。P0 已完成：
 
@@ -208,7 +221,8 @@ moyu-agent-workbench/
   lib/data.js             # v0.2 方案结构化数据
   lib/profile.js          # 档案读写 + 脱敏清洗 + 占位检测
   lib/models.js           # 可替换大模型适配层（9 预设含 mock，OpenAI 兼容）
-  lib/agent.js            # agent loop 执行引擎（计划/工具/观察/门禁/重试降级/轨迹）
+  lib/agent.js            # agent 执行引擎 v2（契约门禁/digest 审批/安全重试/异步状态机/resume）
+  lib/jev-tools.js        # 工具契约注册表（schema/risk/幂等/审批/超时元数据）
   lib/jev-tools.js        # jev 男女朋友场景工具集（fill-only）
   lib/decider.js          # 可插拔决策器（mock/llm/anyjev）
   lib/course.js           # 刷课能力层（平台识别/进度机/断点/验证码/边界）
@@ -229,7 +243,8 @@ moyu-agent-workbench/
   data/profile.example.json # 占位模板（入库）；运行时档案为 gitignored 的 profile.local.json
   data/timetable.json     # 个人课表（首次添加课程时生成；默认 gitignore，不提交）
   runs/                   # 运行轨迹与审计日志（默认脱敏 + 保留期清理）
-  test/core.test.js       # 核心逻辑单测（extractJson/清洗/门禁/降级/脱敏）
+  test/core.test.js       # 核心逻辑单测（extractJson/清洗/门禁/脱敏）
+  test/agent-v2.test.js   # agent v2（契约/digest/重试/取消/异步/resume/SSE）
   test/http.test.js       # HTTP 集成测试（访问控制/审批凭证/方案数据）
   test/p0.test.js         # P0 专项（决策器/两道询问门禁）
   test/p1.test.js         # P1 专项（平台识别/进度机/验证码/核验三态）
@@ -250,11 +265,11 @@ moyu-agent-workbench/
 - 第三方脚本调用 API 需先 `GET /` 提取 `<meta name="moyu-token">`，并在每次请求带 `X-Moyu-Token` 头。
 
 ### 执行引擎安全下限（服务端强制，前端不可绕过）
-- **审批凭证**：前端不再自造 `approvals`，改为先 `POST /api/agent/approval {steps}` 领取服务端签发的**一次性、60 秒有效、绑定会话**的 token，再随 `/api/agent/run` 提交；token 用后即焚，重放返回 403。裸 `approvals` 只供进程内直接调用 `agent.run` 的测试/CLI 使用，HTTP API 不接受。
+- **审批绑定动作**：`POST /api/agent/approval` 接受 `actions:[{step,tool,args}]`（服务端计算 `sha256(tool+规范化args)` digest）或旧 `steps`（按默认计划生成 digest）；签发**一次性、60 秒有效、绑定会话**的 token。run 时参数与批准动作不一致（digest 不匹配）会被 gate 拦截。裸 `approvals` 只供进程内 `agent.run` 测试/CLI 使用，HTTP API 不接受。
 - **高危强拦**：决策为 `ask_human`（转账/验证码/密码等）时，服务端拒绝一切写入（填入/写剪贴板），即使持有有效审批凭证。
 - **副作用工具强制 gate**：即便自定义 plan 把 `jev.fill`/`desktop.writeClipboard` 标为 `gate:false`，服务端也会改回 gate 并要求审批。
 - **决策工具禁降级**：决策模型调用失败不再静默转 mock（mock 高危判断仅靠关键词会漏判），而是失败转人工。
-- **降级透明化**：非决策工具降级会标记 `degraded:true` 与 `provider.mode:"mixed"`，前端明确提示，不再伪装成 live 结果。
+- **不降级**：非决策工具失败也不再降级为 mock——失败即 `failed` 并保留 trace，避免模拟结果冒充 live。重试仅限幂等工具 + 可重试错误（网络/超时/429/5xx）；副作用工具绝不自动重试。
 
 ### 数据单一事实源
 - 四个版块（含作业母版）的方案数据统一由后端 `lib/data.js` 提供，前端不再硬编码 `HOMEWORK_SECTION`。

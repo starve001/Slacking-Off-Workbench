@@ -7,7 +7,7 @@
   "name": "moyu-agent-workbench",
   "private": true,
   "scripts": {
-    "check": "node --check server.js && node --check public/app.js && node --check lib/deals.js && node --check lib/chaoxing.js",
+    "check": "node --check server.js && node --check public/app.js && node --check lib/agent.js && node --check lib/jev-tools.js && node --check lib/decider.js && node --check lib/models.js && node --check lib/deals.js && node --check lib/chaoxing.js",
     "start": "node server.js",
     "test": "node --test"
   },
