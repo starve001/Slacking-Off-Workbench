@@ -7,8 +7,8 @@
 
 ```bash
 cd moyu-agent-workbench
-node server.js      # 打开 http://127.0.0.1:3080
-node --test         # 121 项回归测试（零依赖）
+npm start           # 打开 http://127.0.0.1:3080
+npm test            # 128 项回归测试（零依赖）
 ```
 
 ## 现在能做什么
@@ -28,7 +28,7 @@ node --test         # 121 项回归测试（零依赖）
 | [`designs/摸鱼Agent-四版块落地-harness-design-v2.md`](designs/摸鱼Agent-四版块落地-harness-design-v2.md) | 四版块落地架构设计（选型 / 门禁 / evaluator / 来源附录） |
 | [ATTRIBUTION.md](ATTRIBUTION.md) | 开源来源、许可、快照日期与 vendoring 状态 |
 
-> **关于仓库名**：仓库仍沿用 `jupyter-lab-report`（GitHub 重命名需要仓库 admin 权限，尚未变更）；项目名以本 README 与界面为准。
+> **仓库结构**：根目录保留 `jupyter-lab-report` 技能母版，`moyu-agent-workbench/` 是本地 Web 工作台；两者共享门禁与脱敏原则，但入口和运行方式不同。
 > 下方保留母版「作业 notebook 工作流」的完整文档——工作台是与其并列的新增目录，不改动母版的 `SKILL.md`、脚本与档案结构。
 
 ---

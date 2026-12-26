@@ -1178,7 +1178,8 @@ async function send() {
     const r = await post('/api/agent/run', {
       preset, task: text,
       model: $('#model-id').value.trim() || undefined,
-      baseUrl: $('#base-url').value.trim() || undefined,
+      // 内置预设固定官方端点；只有 custom 才把用户填写的 API 地址发给后端。
+      baseUrl: preset === 'custom' ? ($('#base-url').value.trim() || undefined) : undefined,
       realMode: $('#real-mode').checked,
       ...approvalsPayload,
     });

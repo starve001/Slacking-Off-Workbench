@@ -59,7 +59,12 @@ const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 const INSECURE = process.env.MOYU_ALLOW_INSECURE === '1';
 
 function hostOf(req) {
-  return String(req.headers.host || '').split(':')[0].replace(/^\[|\]$/g, '').toLowerCase();
+  const host = String(req.headers.host || '').trim().toLowerCase();
+  if (host.startsWith('[')) {
+    const end = host.indexOf(']');
+    return end > 0 ? host.slice(1, end) : '';
+  }
+  return host.split(':')[0];
 }
 function originAllowed(req, method) {
   if (INSECURE) return true;
@@ -80,6 +85,10 @@ function originAllowed(req, method) {
 const APPROVAL_TTL_MS = 60_000;
 const approvals = new Map(); // token -> { steps:Set, exp, session }
 function issueApproval(steps, session) {
+  const now = Date.now();
+  for (const [oldToken, rec] of approvals) {
+    if (rec.exp < now) approvals.delete(oldToken);
+  }
   const token = crypto.randomBytes(24).toString('hex');
   approvals.set(token, { steps: new Set(steps), exp: Date.now() + APPROVAL_TTL_MS, session });
   return token;
@@ -93,13 +102,40 @@ function consumeApproval(token, session) {
   return rec.steps;
 }
 
+const MAX_JSON_BODY_BYTES = 1_000_000;
 function readJsonBody(req, cb) {
-  let raw = '';
-  req.on('data', (c) => { raw += c; if (raw.length > 1e6) req.destroy(); });
-  req.on('end', () => {
-    try { cb(null, JSON.parse(raw || '{}')); }
-    catch (e) { cb(e); }
+  const chunks = [];
+  let size = 0;
+  let settled = false;
+  const done = (err, body) => {
+    if (settled) return;
+    settled = true;
+    cb(err, body);
+  };
+  req.on('data', (chunk) => {
+    size += chunk.length;
+    if (size > MAX_JSON_BODY_BYTES) {
+      const err = new Error('请求体过大');
+      err.statusCode = 413;
+      done(err);
+      req.resume();
+      return;
+    }
+    chunks.push(chunk);
   });
+  req.on('end', () => {
+    if (settled) return;
+    try {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('JSON body 必须是对象');
+      done(null, body);
+    } catch (e) { done(e); }
+  });
+  req.on('error', done);
+}
+
+function sendJsonBodyError(res, err) {
+  return send(res, err.statusCode || 400, { error: err.statusCode ? err.message : 'invalid json' });
 }
 
 const MIME = {
@@ -115,6 +151,9 @@ function send(res, code, body, type) {
   res.writeHead(code, {
     'Content-Type': type || 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
     // 同源前端不需要 CORS；移除通配符，避免任意网页跨域读写本地 profile / 触发 agent 运行。
   });
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
@@ -122,9 +161,14 @@ function send(res, code, body, type) {
 
 function serveStatic(req, res, pathname) {
   let rel = pathname === '/' ? '/index.html' : pathname;
-  const file = path.join(PUB, path.normalize(rel).replace(/^(\.\.[\/\\])+/, ''));
-  if (!file.startsWith(PUB)) return send(res, 403, { error: 'forbidden' });
+  let pathnameDecoded;
+  try { pathnameDecoded = decodeURIComponent(rel); } catch (_) { return send(res, 400, { error: 'bad path' }); }
+  const file = path.resolve(PUB, '.' + pathnameDecoded);
+  if (file !== PUB && !file.startsWith(PUB + path.sep)) return send(res, 403, { error: 'forbidden' });
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return send(res, 404, { error: 'not found' });
+  const realPub = fs.realpathSync(PUB);
+  const realFile = fs.realpathSync(file);
+  if (realFile !== realPub && !realFile.startsWith(realPub + path.sep)) return send(res, 403, { error: 'forbidden' });
   let body = fs.readFileSync(file);
   // 仅对首页注入本次会话 token（同源脚本可读；跨站页面受同源策略无法读取）
   if (file.endsWith('index.html')) {
@@ -201,7 +245,7 @@ function health() {
   return {
     engine: { runtime: 'node ' + process.version, mode: 'mock-workbench', ok: true },
     profile: {
-      path: 'data/profile.json',
+      path: 'data/profile.local.json (gitignored)',
       placeholders,
       verdict: placeholders.length > 0 ? 'DEGRADED（占位档案，模拟 check 会拒绝）' : 'PASS',
     },
@@ -234,26 +278,19 @@ function handleApi(req, res, url) {
 
   if (p === '/api/profile' && method === 'GET') return send(res, 200, profileStore.read());
   if (p === '/api/profile' && method === 'PUT') {
-    let raw = '';
-    req.on('data', (c) => { raw += c; if (raw.length > 1e6) req.destroy(); });
-    req.on('end', () => {
-      try { send(res, 200, profileStore.write(JSON.parse(raw))); }
-      catch (e) { send(res, 400, { error: 'invalid json: ' + e.message }); }
+    return readJsonBody(req, (err, body) => {
+      if (err) return sendJsonBodyError(res, err);
+      try { return send(res, 200, profileStore.write(body)); }
+      catch (e) { return send(res, 400, { error: e.message }); }
     });
-    return;
   }
 
   if (p === '/api/plan' && method === 'POST') {
-    let raw = '';
-    req.on('data', (c) => { raw += c; if (raw.length > 1e6) req.destroy(); });
-    req.on('end', () => {
-      try {
-        const { sectionId, task } = JSON.parse(raw || '{}');
-        const plan = buildPlan(sectionId, task);
-        return plan ? send(res, 200, plan) : send(res, 404, { error: 'section not found' });
-      } catch (e) { send(res, 400, { error: 'invalid json: ' + e.message }); }
+    return readJsonBody(req, (err, body) => {
+      if (err) return sendJsonBodyError(res, err);
+      const plan = buildPlan(body.sectionId, body.task);
+      return plan ? send(res, 200, plan) : send(res, 404, { error: 'section not found' });
     });
-    return;
   }
   // ---------- 自动任务执行引擎 ----------
   if (p === '/api/models' && method === 'GET') {
@@ -271,7 +308,7 @@ function handleApi(req, res, url) {
   if (p === '/api/course/sessions' && method === 'GET') return send(res, 200, course.listSessions());
   if (p === '/api/course/create' && method === 'POST') {
     return readJsonBody(req, async (err, body) => {
-      if (err) return send(res, 400, { error: 'invalid json' });
+      if (err) return sendJsonBodyError(res, err);
       // createSession 是 async：必须 await + try/catch，否则 rejected Promise 会逃逸并崩溃进程
       try { return send(res, 200, await course.createSession(body)); }
       catch (e) { return send(res, e.code === 'AUTO_ANSWER_AUTH_REQUIRED' ? 403 : 400, { error: e.message, code: e.code }); }
@@ -283,7 +320,7 @@ function handleApi(req, res, url) {
     const action = rest.split('/')[1] || '';
     if (action === 'tick') {
       return readJsonBody(req, async (err, body) => {
-        if (err) return send(res, 400, { error: 'invalid json' });
+        if (err) return sendJsonBodyError(res, err);
         try { return send(res, 200, await course.tick(sid, body)); }
         catch (e) { return send(res, e.code === 'COURSE_BRIDGE_UNAVAILABLE' ? 503 : 400, { error: e.message, code: e.code }); }
       });
@@ -317,7 +354,7 @@ function handleApi(req, res, url) {
   }
   if (p === '/api/homework/create' && method === 'POST') {
     return readJsonBody(req, async (err, body) => {
-      if (err) return send(res, 400, { error: 'invalid json' });
+      if (err) return sendJsonBodyError(res, err);
       try { return send(res, 200, await homework.createSession(body)); }
       catch (e) { return send(res, e.code === 'ASK_BEFORE_REQUIRED' ? 403 : 400, { error: e.message, code: e.code }); }
     });
@@ -328,7 +365,7 @@ function handleApi(req, res, url) {
     const action = rest.split('/')[1] || '';
     if (action === 'advance') {
       return readJsonBody(req, async (err, body) => {
-        if (err) return send(res, 400, { error: 'invalid json' });
+        if (err) return sendJsonBodyError(res, err);
         try { return send(res, 200, await homework.advance(sid, body)); }
         catch (e) { return send(res, e.code === 'ASK_AFTER_REQUIRED' ? 403 : 400, { error: e.message, code: e.code }); }
       });
@@ -355,7 +392,7 @@ function handleApi(req, res, url) {
   }
   if (p === '/api/project/create' && method === 'POST') {
     return readJsonBody(req, async (err, body) => {
-      if (err) return send(res, 400, { error: 'invalid json' });
+      if (err) return sendJsonBodyError(res, err);
       try { return send(res, 200, await project.createSession(body)); }
       catch (e) { return send(res, e.code === 'ASK_BEFORE_REQUIRED' ? 403 : 400, { error: e.message, code: e.code }); }
     });
@@ -366,7 +403,7 @@ function handleApi(req, res, url) {
     const action = rest.split('/')[1] || '';
     if (action === 'advance') {
       return readJsonBody(req, async (err, body) => {
-        if (err) return send(res, 400, { error: 'invalid json' });
+        if (err) return sendJsonBodyError(res, err);
         try { return send(res, 200, await project.advance(sid, body)); }
         catch (e) { return send(res, e.code === 'ASK_AFTER_REQUIRED' ? 403 : 400, { error: e.message, code: e.code }); }
       });
@@ -401,13 +438,13 @@ function handleApi(req, res, url) {
   }
   if (p === '/api/timetable/term' && method === 'POST') {
     return readJsonBody(req, (err, body) => {
-      if (err) return send(res, 400, { error: 'invalid json' });
+      if (err) return sendJsonBodyError(res, err);
       try { return send(res, 200, timetable.setTerm(body)); } catch (e) { return sendTimetableError(res, e); }
     });
   }
   if (p === '/api/timetable/courses' && method === 'POST') {
     return readJsonBody(req, (err, body) => {
-      if (err) return send(res, 400, { error: 'invalid json' });
+      if (err) return sendJsonBodyError(res, err);
       try { return send(res, 200, timetable.addCourse(body, { force: body.force === true })); }
       catch (e) { return sendTimetableError(res, e); }
     });
@@ -418,7 +455,7 @@ function handleApi(req, res, url) {
   if (p.startsWith('/api/timetable/courses/') && method === 'PUT') {
     const id = decodeURIComponent(p.slice('/api/timetable/courses/'.length).split('/')[0]);
     return readJsonBody(req, (err, body) => {
-      if (err) return send(res, 400, { error: 'invalid json' });
+      if (err) return sendJsonBodyError(res, err);
       try { return send(res, 200, timetable.updateCourse(id, body, { force: body.force === true })); }
       catch (e) { return sendTimetableError(res, e); }
     });
@@ -429,7 +466,7 @@ function handleApi(req, res, url) {
   }
   if (p === '/api/timetable/import' && method === 'POST') {
     return readJsonBody(req, (err, body) => {
-      if (err) return send(res, 400, { error: 'invalid json' });
+      if (err) return sendJsonBodyError(res, err);
       try {
         return send(res, 200, timetable.importData(body, {
           mode: body.mode === 'merge' ? 'merge' : 'replace',
@@ -440,14 +477,14 @@ function handleApi(req, res, url) {
   }
   if (p === '/api/timetable/demo' && method === 'POST') {
     return readJsonBody(req, (err, body) => {
-      if (err) return send(res, 400, { error: 'invalid json' });
+      if (err) return sendJsonBodyError(res, err);
       try { return send(res, 200, timetable.loadDemo({ replace: body.replace !== false })); }
       catch (e) { return sendTimetableError(res, e); }
     });
   }
   if (p === '/api/timetable/import/ics' && method === 'POST') {
     return readJsonBody(req, (err, body) => {
-      if (err) return send(res, 400, { error: 'invalid json' });
+      if (err) return sendJsonBodyError(res, err);
       try {
         return send(res, 200, timetable.importIcs(String(body.ics || ''), {
           dryRun: body.dryRun === true,
@@ -470,7 +507,7 @@ function handleApi(req, res, url) {
   if (p === '/api/agent/approval' && method === 'POST') {
     // 签发一次性审批凭证。steps 白名单：只接受合法的 gate 步骤 id（1..50 的整数）
     return readJsonBody(req, (err, body) => {
-      if (err) return send(res, 400, { error: 'invalid json' });
+      if (err) return sendJsonBodyError(res, err);
       const steps = Array.isArray(body.steps)
         ? [...new Set(body.steps.filter((n) => Number.isInteger(n) && n >= 1 && n <= 50))]
         : [];
@@ -479,47 +516,49 @@ function handleApi(req, res, url) {
     });
   }
   if (p === '/api/agent/run' && method === 'POST') {
-    let raw = '';
-    req.on('data', (c) => { raw += c; if (raw.length > 1e6) req.destroy(); });
-    req.on('end', async () => {
+    return readJsonBody(req, async (err, body) => {
+      if (err) return sendJsonBodyError(res, err);
       try {
-        const body = JSON.parse(raw || '{}');
         const preset = String(body.preset || 'mock');
         // 校验预设合法性：未知 preset 明确报错，不再回退到 custom
         if (!models.PRESETS[preset]) {
           return send(res, 400, { error: `未知模型预设: ${preset}。可用: ${Object.keys(models.PRESETS).join(', ')}` });
         }
-        // custom 预设：baseUrl 必填（本地 Ollama 等常无需 key），key 可选
+        // 只有 custom 接受调用方 baseUrl；内置预设忽略该字段并固定官方端点，
+        // 防止把服务端厂商 key 重定向到任意服务器。
+        let customBaseUrl = '';
         if (preset === 'custom') {
-          const bu = String(body.baseUrl || '').trim();
-          if (!/^https?:\/\//.test(bu)) {
+          try { customBaseUrl = models.normalizeBaseUrl(body.baseUrl); }
+          catch (e) { return send(res, 400, { error: e.message }); }
+          if (!customBaseUrl) {
             return send(res, 400, { error: 'custom 预设需要 http(s) 开头的 baseUrl（如 http://127.0.0.1:11434/v1）。' });
           }
         }
         // key 只从服务端环境变量取，始终忽略前端传来的任何 apiKey 字段。
-        // custom 允许无 key（本地 Ollama/vLLM），若需鉴权则在服务端设置 CUSTOM_API_KEY。
-        const apiKey = (preset === 'mock' || preset === 'custom')
-          ? (process.env[models.PRESETS[preset]?.env] || '')
-          : (process.env[models.PRESETS[preset].env] || '');
+        // custom 的服务端 key 默认只发往本机端点；公网 custom 端点需显式开启
+        // MOYU_ALLOW_CUSTOM_KEY_TO_REMOTE=1，避免前端任意 URL 套走 CUSTOM_API_KEY。
+        let apiKey = process.env[models.PRESETS[preset].env] || '';
+        if (preset === 'custom'
+          && !models.isLoopbackBaseUrl(customBaseUrl)
+          && process.env.MOYU_ALLOW_CUSTOM_KEY_TO_REMOTE !== '1') {
+          apiKey = '';
+        }
         if (preset !== 'mock' && preset !== 'custom' && !apiKey) {
           return send(res, 400, { error: `服务端未设置环境变量 ${models.PRESETS[preset].env}，无法以 live 模式运行。请在启动服务前设置。` });
         }
-        // 审批凭证：优先消费服务端签发的一次性 token；无 token 时回退到裸 approvals
-        // （保留给 node:test / CLI 直接调用；浏览器 UI 始终走 token，见 app.js）。
-        let approvalsObj = {};
+        // HTTP API 只接受服务端签发的一次性审批 token。裸 approvals 仅供进程内
+        // 直接调用 agent.run 的测试/CLI 使用，不能经 HTTP 自行伪造批准。
+        const approvalsObj = {};
         if (body.approvalToken) {
           const granted = consumeApproval(body.approvalToken, req.headers['x-moyu-token'] || '');
           if (!granted) {
             return send(res, 403, { error: '审批凭证无效、已使用或已过期，请重新批准' });
           }
-          approvalsObj = {};
           for (const step of granted) approvalsObj[step] = true;
-        } else if (body.approvals && typeof body.approvals === 'object') {
-          approvalsObj = body.approvals;
         }
         const provider = models.makeProvider({
           preset,
-          baseUrl: body.baseUrl,
+          baseUrl: customBaseUrl,
           model: body.model,
           apiKey,
         });
@@ -533,9 +572,8 @@ function handleApi(req, res, url) {
           runId: body.runId,
         });
         return send(res, 200, record);
-      } catch (e) { send(res, 400, { error: e.message }); }
+      } catch (e) { return send(res, 400, { error: e.message }); }
     });
-    return;
   }
   if (p === '/api/agent/runs' && method === 'GET') return send(res, 200, agent.listRuns());
   if (p === '/api/agent/runs' && method === 'DELETE') {

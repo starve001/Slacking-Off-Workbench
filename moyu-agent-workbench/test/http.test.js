@@ -52,6 +52,7 @@ test.before(async () => {
       MOYU_PORT: String(PORT),
       MOYU_RUNS_DIR: path.join(__dirname, '.tmp-runs-http'),
       MOYU_TIMETABLE_FILE: path.join(__dirname, '.tmp-timetable-http.json'),
+      MOYU_PROFILE_FILE: path.join(__dirname, '.tmp-profile-http.json'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -267,4 +268,41 @@ test('HTTP: ICS 预校验不写入，正式导入成功', async () => {
   assert.equal(real.json.imported, 1);
   const after = await api('/api/timetable', { token });
   assert.equal(after.json.stats.courses, before.json.stats.courses + 1);
+});
+
+
+// ---------- 本轮安全回归 ----------
+test('HTTP: 裸 approvals 不能绕过审批 token', async () => {
+  const token = await fetchToken();
+  const r = await api('/api/agent/run', {
+    method: 'POST', token,
+    body: { preset: 'mock', task: '周末约饭', approvals: { 3: true, 5: true } },
+  });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.status, 'awaiting_approval');
+  assert.equal(r.json.filled, null);
+});
+test('HTTP: IPv6 localhost Host 被正确识别', async () => {
+  const http = require('node:http');
+  const token = await fetchToken();
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1', port: PORT, path: '/api/meta', method: 'GET',
+      headers: { Host: `[::1]:${PORT}`, 'X-Moyu-Token': token },
+    }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(status, 200);
+});
+test('HTTP: 静态文件路径穿越被拒绝', async () => {
+  const r = await fetch(BASE + '/%2e%2e/server.js');
+  assert.ok([400, 403, 404].includes(r.status));
+  const body = await r.text();
+  assert.ok(!body.includes('摸鱼Agent工作台 —— 零依赖本地后端'));
+});
+test('HTTP: 首页带基础安全响应头', async () => {
+  const r = await fetch(BASE + '/');
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(r.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
 });

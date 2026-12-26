@@ -112,10 +112,30 @@ function listPresets() {
   }));
 }
 
+function normalizeBaseUrl(value) {
+  const raw = String(value || '').trim().replace(/\/$/, '');
+  if (!raw) return '';
+  let parsed;
+  try { parsed = new URL(raw); } catch (_) { throw new Error('baseUrl 不是合法 URL'); }
+  if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('baseUrl 只支持 http(s)');
+  if (parsed.username || parsed.password) throw new Error('baseUrl 不能包含用户名或密码');
+  if (parsed.search || parsed.hash) throw new Error('baseUrl 不能包含查询参数或片段');
+  return parsed.toString().replace(/\/$/, '');
+}
+
+function isLoopbackBaseUrl(value) {
+  try {
+    const host = new URL(value).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return host === 'localhost' || host === '::1' || host.startsWith('127.');
+  } catch (_) { return false; }
+}
+
 /** 构造一个 provider；apiKey 由调用方从环境变量注入，不接收明文入参落盘 */
 function makeProvider({ preset, baseUrl, model, apiKey }) {
   const p = PRESETS[preset] || PRESETS.custom;
-  const url = (baseUrl || p.baseUrl || '').replace(/\/$/, '');
+  // 安全边界：只有 custom 允许调用方指定端点。内置预设固定使用官方地址，
+  // 否则调用方可把服务端保存的厂商 API key 重定向到任意服务器。
+  const url = normalizeBaseUrl(preset === 'custom' ? baseUrl : p.baseUrl);
   const name = model || p.model;
   const key = apiKey || '';
 
@@ -188,4 +208,4 @@ async function mockChat(messages, opts = {}) {
   };
 }
 
-module.exports = { PRESETS, listPresets, makeProvider, extractJson };
+module.exports = { PRESETS, listPresets, makeProvider, extractJson, normalizeBaseUrl, isLoopbackBaseUrl };
