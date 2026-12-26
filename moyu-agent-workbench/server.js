@@ -41,12 +41,21 @@ const { spawn } = require('child_process');
 
 // 进程级兜底：本地工具应"出错但不崩"，避免单个漏网 async 拒绝导致整个服务退出。
 // 注意：这只是防护网，正常路径仍须在各路由内 try/catch（见 /api/course/create 的教训）。
-process.on('unhandledRejection', (reason) => {
-  console.error('[未处理的 Promise 拒绝]', reason && reason.stack ? reason.stack : reason);
-});
-process.on('uncaughtException', (err) => {
-  console.error('[未捕获异常]', err && err.stack ? err.stack : err);
-});
+// 只在 start() 时安装（见下方）：仅 require 本模块（如测试/桌面壳预加载）不应
+// 污染宿主进程的异常处理与 stdout——node:test 子进程靠 stdout 回传序列化结果，
+// 额外的 console 输出会破坏其 IPC 分帧（node 18/20 上表现为
+// "Unable to deserialize cloned data" 文件级失败）。
+let processHandlersInstalled = false;
+function installProcessHandlers() {
+  if (processHandlersInstalled) return;
+  processHandlersInstalled = true;
+  process.on('unhandledRejection', (reason) => {
+    console.error('[未处理的 Promise 拒绝]', reason && reason.stack ? reason.stack : reason);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('[未捕获异常]', err && err.stack ? err.stack : err);
+  });
+}
 
 let HOST = process.env.MOYU_HOST || '127.0.0.1';
 let PORT = Number(process.env.MOYU_PORT || 3080);
@@ -887,12 +896,17 @@ function openBrowser(url) {
  * 可编程启动（Electron 桌面壳 / 测试内嵌用）：start({port, host}) 返回
  * Promise<{server, url, port, host}>；port=0 时系统分配。CLI 直接运行
  * （node server.js / pkg exe）行为不变，仍自动监听并按原规则开浏览器。
+ * quiet=true 或传入 log 函数可抑制/接管启动日志（内嵌宿主与测试用，
+ * 避免污染宿主 stdout）；processHandlers=false 可跳过进程级兜底安装。
  */
 let started = false;
-function start({ port, host, open } = {}) {
+function start({ port, host, open, quiet, log, processHandlers } = {}) {
   if (started) return Promise.reject(new Error('服务已启动'));
   if (port !== undefined) PORT = Number(port);
   if (host) HOST = String(host);
+  if (processHandlers !== false) installProcessHandlers();
+  const say = typeof log === 'function' ? log : (quiet ? () => {} : (...a) => console.log(...a));
+  const warn = typeof log === 'function' ? log : (quiet ? () => {} : (...a) => console.warn(...a));
   started = true;
   return new Promise((resolve, reject) => {
     const onError = (err) => { started = false; reject(err); };
@@ -902,15 +916,15 @@ function start({ port, host, open } = {}) {
       const addr = server.address();
       const actualPort = addr && typeof addr === 'object' ? addr.port : PORT;
       const url = `http://${HOST}:${actualPort}`;
-      console.log(`摸鱼Agent工作台 v${data.version} running at ${url}`);
-      console.log(`[数据目录] ${DATA_ROOT}（runs/ 与 data/ 在此，MOYU_DATA_DIR 可改）`);
+      say(`摸鱼Agent工作台 v${data.version} running at ${url}`);
+      say(`[数据目录] ${DATA_ROOT}（runs/ 与 data/ 在此，MOYU_DATA_DIR 可改）`);
       if (open !== false) openBrowser(url);
-      console.log('含 agent loop 自动执行引擎；默认 mock，live 模式需在服务端设置模型 API key 环境变量。');
-      console.log('jev 工具集 fill-only：只填输入框，绝不自动发送、不碰支付。');
+      say('含 agent loop 自动执行引擎；默认 mock，live 模式需在服务端设置模型 API key 环境变量。');
+      say('jev 工具集 fill-only：只填输入框，绝不自动发送、不碰支付。');
       if (INSECURE) {
-        console.warn('[安全警告] MOYU_ALLOW_INSECURE=1：已关闭 Host/Origin/token 校验，仅可用于受信任的本地调试，切勿在联网/公网环境使用。');
+        warn('[安全警告] MOYU_ALLOW_INSECURE=1：已关闭 Host/Origin/token 校验，仅可用于受信任的本地调试，切勿在联网/公网环境使用。');
       } else {
-        console.log('[安全] 已启用 Host 白名单 + Origin 校验 + 会话 token（抵御 DNS rebinding）。');
+        say('[安全] 已启用 Host 白名单 + Origin 校验 + 会话 token（抵御 DNS rebinding）。');
       }
       resolve({ server, url, port: actualPort, host: HOST });
     });

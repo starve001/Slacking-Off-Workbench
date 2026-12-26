@@ -180,6 +180,7 @@ const browserPath = browserTools.detectBrowserPath();
 const canRealBrowser = Boolean(browserPath && globalThis.WebSocket);
 test('真实浏览器冒烟：open/snapshot/type/click/screenshot/密码拒绝', {
   skip: canRealBrowser ? false : '本机无 Chrome/Chromium 或 Node 无内置 WebSocket',
+  timeout: 60000, // 防浏览器/子进程异常时整套测试挂起（CI 曾挂 9 分钟）
 }, async () => {
   const page = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -220,27 +221,55 @@ test('真实浏览器冒烟：open/snapshot/type/click/screenshot/密码拒绝',
     const closed = await tools['browser.close'].run(null, {}, ctx, {});
     assert.equal(closed.closed, true);
   } finally {
-    browserTools._resetSession();
+    // 先等 Chrome 进程真正退出再删 profile，否则子进程仍写文件 → ENOTEMPTY
+    await browserTools._resetSession();
     if (prevAllow === undefined) delete process.env.MOYU_BROWSER_ALLOW_LOCAL;
     else process.env.MOYU_BROWSER_ALLOW_LOCAL = prevAllow;
-    if (shotPath) fs.rmSync(shotPath, { force: true });
-    fs.rmSync(profileDir, { recursive: true, force: true });
-    await new Promise((r) => page.close(r));
+    const rmOpts = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
+    try { if (shotPath) fs.rmSync(shotPath, rmOpts); } catch (_) { /* 清理失败不掩盖测试结果 */ }
+    try { fs.rmSync(profileDir, rmOpts); } catch (e) {
+      console.error('profile 清理失败（忽略）：' + e.message);
+    }
+    if (typeof page.closeAllConnections === 'function') page.closeAllConnections();
+    await Promise.race([
+      new Promise((r) => page.close(() => r())),
+      new Promise((r) => setTimeout(r, 3000)),
+    ]);
   }
 });
 
 // ---------- 桌面壳 / server.start ----------
+// 注意：本测试在 test runner 子进程内启动服务，必须做到零 stdout 输出、
+// 零悬挂句柄。node 18/20 的 test runner 靠子进程 stdout 回传 v8 序列化
+// 结果，服务启动日志的 console.log 突发输出会破坏 IPC 分帧，表现为文件级
+// "Unable to deserialize cloned data" 失败；undici fetch 的 keep-alive
+// 连接还会让 server.close() 在 node 18 上等满 5s keepAliveTimeout。
 test('server.start 可编程启动（桌面壳内嵌）', async () => {
   const { start } = require('../server');
-  const svc = await start({ port: 0, host: '127.0.0.1', open: false });
+  const logs = [];
+  const svc = await start({
+    port: 0, host: '127.0.0.1', open: false,
+    log: (line) => logs.push(String(line)),
+    processHandlers: false,
+  });
   try {
     assert.ok(svc.port > 0);
-    const resp = await fetch(svc.url + '/');
-    assert.equal(resp.status, 200);
-    const html = await resp.text();
-    assert.match(html, /摸鱼/);
+    assert.ok(logs.some((l) => l.includes(svc.url)), '启动日志经注入 logger 输出，不写 stdout');
+    const { status, body } = await new Promise((resolve, reject) => {
+      const req = http.get(svc.url + '/', { agent: false, headers: { Connection: 'close' } }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+        res.on('error', reject);
+      });
+      req.on('error', reject);
+      req.setTimeout(5000, () => req.destroy(new Error('请求超时')));
+    });
+    assert.equal(status, 200);
+    assert.match(body, /摸鱼/);
   } finally {
-    await new Promise((r) => svc.server.close(r));
+    if (typeof svc.server.closeAllConnections === 'function') svc.server.closeAllConnections();
+    await new Promise((r) => svc.server.close(() => r()));
   }
 });
 
