@@ -24,7 +24,9 @@ const path = require('path');
 const dns = require('dns');
 const { spawn } = require('child_process');
 
-const DEFAULT_ROOT = path.join(__dirname, '..', '..'); // 仓库根
+const { REPO_ROOT, DATA_ROOT, IS_PACKAGED } = require('./paths');
+// 源码模式默认仓库根；打包模式快照只读，默认 exe 所在目录（可写）
+const DEFAULT_ROOT = IS_PACKAGED ? DATA_ROOT : REPO_ROOT;
 const MAX_READ_BYTES = 512 * 1024;
 const MAX_TEXT_CHARS = 24000;
 const MAX_WRITE_CHARS = 200000;

@@ -17,6 +17,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataPath, DATA_ROOT } = require('./paths');
 const crypto = require('crypto');
 const { parseStructured } = require('./structured');
 const decider = require('./decider');
@@ -24,7 +25,7 @@ const desktop = require('./desktop');
 
 const RUNS = process.env.MOYU_RUNS_DIR
   ? path.resolve(process.env.MOYU_RUNS_DIR)
-  : path.join(__dirname, '..', 'runs');
+  : dataPath('runs');
 
 function safe(s) { return String(s == null ? '' : s).slice(0, 2000); }
 
@@ -269,7 +270,7 @@ const tools = {
       fs.writeFileSync(tmp, JSON.stringify(record, null, 2), { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(tmp, file);
       try { fs.chmodSync(file, 0o600); } catch (_) {}
-      return { file: path.relative(path.join(__dirname, '..'), file), auditMode: record.auditMode };
+      return { file: path.relative(DATA_ROOT, file), auditMode: record.auditMode };
     },
   },
 };

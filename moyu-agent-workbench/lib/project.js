@@ -18,10 +18,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataPath } = require('./paths');
 
 const STATE_DIR = process.env.MOYU_PROJECT_STATE_DIR
   ? path.resolve(process.env.MOYU_PROJECT_STATE_DIR)
-  : path.join(__dirname, '..', 'runs', 'project');
+  : dataPath('runs', 'project');
 const STAGES = Object.freeze(['topic', 'research', 'experiment', 'verify', 'write', 'review']);
 const VERDICTS = Object.freeze(['PASS', 'FAIL', 'INCONCLUSIVE']);
 

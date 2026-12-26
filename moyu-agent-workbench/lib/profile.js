@@ -7,12 +7,13 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataPath } = require('./paths');
 
 // 运行时档案可能包含姓名、学号与本机路径，默认使用 gitignored 的
 // profile.local.json；仓库只跟踪 profile.example.json 占位模板。
 const PROFILE_PATH = process.env.MOYU_PROFILE_FILE
   ? path.resolve(process.env.MOYU_PROFILE_FILE)
-  : path.join(__dirname, '..', 'data', 'profile.local.json');
+  : dataPath('data', 'profile.local.json');
 
 const defaultProfile = {
   _readme: '摸鱼Agent工作台占位档案 —— 凭据字段只存引用 ID / 环境变量名，禁止明文。',

@@ -23,6 +23,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataPath } = require('./paths');
 const { runLoop, buildSystemPrompt, summarizeObservation } = require('./loop');
 
 const MAX_DEPTH = 2;
@@ -57,7 +58,7 @@ const BUILTIN = [
 
 function expertsFile(ctx) {
   return (ctx && ctx.expertsFile) || process.env.MOYU_EXPERTS_FILE
-    || path.join(__dirname, '..', 'data', 'experts.local.json');
+    || dataPath('data', 'experts.local.json');
 }
 
 function isKnownToolEntry(entry, knownToolNames) {

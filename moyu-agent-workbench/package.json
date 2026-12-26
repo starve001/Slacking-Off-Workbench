@@ -7,10 +7,28 @@
   "name": "moyu-agent-workbench",
   "private": true,
   "scripts": {
-    "check": "node --check server.js && node --check public/app.js && node --check lib/agent.js && node --check lib/jev-tools.js && node --check lib/decider.js && node --check lib/models.js && node --check lib/deals.js && node --check lib/chaoxing.js && node --check lib/planner.js && node --check lib/verifier.js && node --check lib/memory.js && node --check lib/structured.js && node --check eval/run.js && node --check lib/registry.js && node --check lib/loop.js && node --check lib/skills.js && node --check lib/experts.js && node --check lib/workspace-tools.js",
+    "check": "node --check server.js && node --check public/app.js && node --check lib/agent.js && node --check lib/jev-tools.js && node --check lib/decider.js && node --check lib/models.js && node --check lib/deals.js && node --check lib/chaoxing.js && node --check lib/planner.js && node --check lib/verifier.js && node --check lib/memory.js && node --check lib/structured.js && node --check eval/run.js && node --check lib/registry.js && node --check lib/loop.js && node --check lib/skills.js && node --check lib/experts.js && node --check lib/workspace-tools.js && node --check lib/paths.js && node --check scripts/build-zip.js",
     "start": "node server.js",
     "test": "node --test",
-    "eval": "node eval/run.js"
+    "eval": "node eval/run.js",
+    "build:exe": "npx -y @yao-pkg/pkg . --targets node22-win-x64 --output dist/moyu-agent-workbench.exe",
+    "build:zip": "node scripts/build-zip.js"
   },
-  "version": "0.2.0"
+  "version": "0.2.0",
+  "bin": "server.js",
+  "pkg": {
+    "assets": [
+      "public/**/*",
+      "skills/**/*",
+      "config/**/*",
+      "data/*.example.json",
+      "docs/**/*",
+      "tools_python/**/*",
+      "../SKILL.md"
+    ],
+    "targets": [
+      "node22-win-x64"
+    ],
+    "outputPath": "dist"
+  }
 }

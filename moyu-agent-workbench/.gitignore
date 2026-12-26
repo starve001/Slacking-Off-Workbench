@@ -21,3 +21,6 @@ node_modules/
 __pycache__/
 *.pyc
 data/experts.local.json
+
+# 发布打包产物
+dist/

@@ -18,8 +18,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const WORKBENCH = path.join(__dirname, '..');
-const REPO_ROOT = path.join(WORKBENCH, '..');
+const { APP_ROOT: WORKBENCH, REPO_ROOT, DATA_ROOT } = require('./paths');
 const MAX_INSTRUCTIONS = 12000;
 
 function parseSkillFile(file) {
@@ -91,6 +90,8 @@ function candidateFiles(extraDirs) {
     }
   };
   scanDir(path.join(WORKBENCH, 'skills'));
+  // 打包模式下用户可在 exe 旁 skills/ 放自己的 skill（后者同名覆盖内置）
+  if (DATA_ROOT !== WORKBENCH) scanDir(path.join(DATA_ROOT, 'skills'));
   const envDirs = (process.env.MOYU_SKILLS_DIR || '').split(path.delimiter).filter(Boolean);
   for (const d of [...envDirs, ...(extraDirs || [])]) scanDir(path.resolve(d));
   return files;

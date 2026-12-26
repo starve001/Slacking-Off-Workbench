@@ -20,10 +20,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataPath } = require('./paths');
 
 const STATE_DIR = process.env.MOYU_COURSE_STATE_DIR
   ? path.resolve(process.env.MOYU_COURSE_STATE_DIR)
-  : path.join(__dirname, '..', 'runs', 'course');
+  : dataPath('runs', 'course');
 const BRIDGE_ENDPOINT = process.env.MOYU_COURSE_BRIDGE || 'http://127.0.0.1:11437';
 const BRIDGE_TIMEOUT = Number(process.env.MOYU_COURSE_TIMEOUT || 3000);
 
