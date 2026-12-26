@@ -14,6 +14,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataPath } = require('./paths');
 const crypto = require('crypto');
 
 const TYPES = ['作业', '测验', '讨论', '资料', '其他'];
@@ -41,7 +42,7 @@ class ChaoxingError extends Error {
 function defaultFile() {
   return process.env.MOYU_CHAOXING_FILE
     ? path.resolve(process.env.MOYU_CHAOXING_FILE)
-    : path.join(__dirname, '..', 'runs', 'chaoxing', 'state.json');
+    : dataPath('runs', 'chaoxing', 'state.json');
 }
 
 function isPlainObject(v) {

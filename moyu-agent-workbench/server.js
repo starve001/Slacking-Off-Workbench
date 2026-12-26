@@ -35,6 +35,8 @@ const timetableEval = require('./lib/eval/timetable.eval');
 const deals = require('./lib/deals');
 const chaoxing = require('./lib/chaoxing');
 const memoryStore = require('./lib/memory');
+const { appPath, DATA_ROOT, IS_PACKAGED } = require('./lib/paths');
+const { spawn } = require('child_process');
 
 // 进程级兜底：本地工具应"出错但不崩"，避免单个漏网 async 拒绝导致整个服务退出。
 // 注意：这只是防护网，正常路径仍须在各路由内 try/catch（见 /api/course/create 的教训）。
@@ -47,7 +49,7 @@ process.on('uncaughtException', (err) => {
 
 const HOST = process.env.MOYU_HOST || '127.0.0.1';
 const PORT = Number(process.env.MOYU_PORT || 3080);
-const PUB = path.join(__dirname, 'public');
+const PUB = appPath('public');
 
 // ---------- 本地 API 访问控制 ----------
 // 威胁：恶意网页通过 DNS rebinding 把域名指向 127.0.0.1，借浏览器同源身份读写本地 API
@@ -880,8 +882,20 @@ server.on('error', (err) => {
   process.exit(1);
 });
 
+function openBrowser(url) {
+  // 仅打包模式默认自动打开；MOYU_NO_OPEN=1 关闭，源码模式默认不开（MOYU_OPEN=1 可开）
+  if (process.env.MOYU_NO_OPEN === '1') return;
+  if (!IS_PACKAGED && process.env.MOYU_OPEN !== '1') return;
+  const cmd = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
+    : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  try { spawn(cmd[0], cmd[1], { detached: true, stdio: 'ignore' }).unref(); } catch (_) { /* 打开失败不影响服务 */ }
+}
+
 server.listen(PORT, HOST, () => {
-  console.log(`摸鱼Agent工作台 v${data.version} running at http://${HOST}:${PORT}`);
+  const url = `http://${HOST}:${PORT}`;
+  console.log(`摸鱼Agent工作台 v${data.version} running at ${url}`);
+  console.log(`[数据目录] ${DATA_ROOT}（runs/ 与 data/ 在此，MOYU_DATA_DIR 可改）`);
+  openBrowser(url);
   console.log('含 agent loop 自动执行引擎；默认 mock，live 模式需在服务端设置模型 API key 环境变量。');
   console.log('jev 工具集 fill-only：只填输入框，绝不自动发送、不碰支付。');
   if (INSECURE) {

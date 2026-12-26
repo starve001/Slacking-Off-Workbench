@@ -19,12 +19,13 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataPath, DATA_ROOT } = require('./paths');
 const crypto = require('crypto');
 const ics = require('./ics');
 
 const DATA_FILE = process.env.MOYU_TIMETABLE_FILE
   ? path.resolve(process.env.MOYU_TIMETABLE_FILE)
-  : path.join(__dirname, '..', 'data', 'timetable.json');
+  : dataPath('data', 'timetable.json');
 
 const MAX_COURSES = 200;
 const MAX_WEEKS = 30;
@@ -693,7 +694,7 @@ function describe() {
     periods: DEFAULT_PERIODS.map((p) => ({ ...p })),
     maxWeeks: MAX_WEEKS,
     maxCourses: MAX_COURSES,
-    dataFile: (path.relative(path.join(__dirname, '..'), DATA_FILE) || 'data/timetable.json').split(path.sep).join('/'),
+    dataFile: (path.relative(DATA_ROOT, DATA_FILE) || 'data/timetable.json').split(path.sep).join('/'),
     weekExpr: '1-16 / 1-16单 / 2-16双 / 1,3,5-9',
     boundary: '纯本地课表：不登录教务系统、不爬取、不代抢课；所有数据仅存本机，用于判断上课与空闲时间。',
     demoHint: '空课表可一键载入示例（demo=true），随时可清空。',

@@ -18,10 +18,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const { appPath } = require('./paths');
 const { parseStructured } = require('./structured');
 
 const VALID_BACKENDS = new Set(['mock', 'llm', 'anyjev']);
-const CONFIG_PATH = path.join(__dirname, '..', 'config', 'decider.json');
+const CONFIG_PATH = appPath('config', 'decider.json');
 
 /** 高危关键词兜底（独立于后端分类器的第二道防线） */
 const HIGH_RISK_RE = /转账|借钱|红包|验证码|密码|银行卡|付款|汇款|支付密码/;

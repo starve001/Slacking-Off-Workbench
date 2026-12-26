@@ -33,6 +33,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataPath } = require('./paths');
 const crypto = require('crypto');
 const registry = require('./registry');
 const { actionDigest } = registry;
@@ -46,7 +47,7 @@ const memoryStore = require('./memory');
 
 const RUNS = process.env.MOYU_RUNS_DIR
   ? path.resolve(process.env.MOYU_RUNS_DIR)
-  : path.join(__dirname, '..', 'runs');
+  : dataPath('runs');
 
 class AgentError extends Error {
   constructor(message, code, step) { super(message); this.code = code; this.step = step; }
@@ -972,7 +973,11 @@ async function execute(state, provider, opts = {}) {
             // 重规划失败：按原失败收尾，不掩盖根因。
           }
         }
-        if (tool.kind === 'decision') {
+        if (lastErr.code === 'BUDGET_EXCEEDED') {
+          // 预算超限是根因，优先于决策降级错误码（避免时序竞态下错误码漂移）
+          state.error = { message: lastErr.message, code: 'BUDGET_EXCEEDED', step: step.id };
+          log(step.id, 'budget_exceeded', { tool: step.tool, usage: { ...state.usage }, budget: state.budget, durationMs });
+        } else if (tool.kind === 'decision') {
           state.error = { message: '决策模型调用失败且禁止降级为 mock，已转人工', code: 'DECISION_DEGRADE_FORBIDDEN', step: step.id };
           log(step.id, 'degrade_forbidden', { tool: step.tool, reason: lastErr.message, durationMs });
         } else {

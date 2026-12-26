@@ -15,6 +15,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { dataPath } = require('./paths');
 const crypto = require('crypto');
 
 const KINDS = new Set(['preference', 'fact', 'lesson']);
@@ -25,7 +26,7 @@ function memoryFile() {
   if (process.env.MOYU_MEMORY_FILE) return path.resolve(process.env.MOYU_MEMORY_FILE);
   const runs = process.env.MOYU_RUNS_DIR
     ? path.resolve(process.env.MOYU_RUNS_DIR)
-    : path.join(__dirname, '..', 'runs');
+    : dataPath('runs');
   return path.join(runs, 'memory.json');
 }
 

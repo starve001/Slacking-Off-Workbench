@@ -195,11 +195,11 @@ test('预算: maxModelCalls 超限 failed 且 trace 记录消耗', async () => {
 
 test('预算: maxDurationMs 超限在下一步开始前拦截', async () => {
   const slow = fakeProvider({
-    decide: async () => { await new Promise((res) => setTimeout(res, 40)); return { content: DECISION() }; },
+    decide: async () => { await new Promise((res) => setTimeout(res, 250)); return { content: DECISION() }; },
   });
   const r = await agent.run(slow, {
     task: '周末约饭', approvals: { 3: true, 5: true },
-    budget: { maxDurationMs: 10 },
+    budget: { maxDurationMs: 100 },
   });
   assert.equal(r.status, 'failed');
   assert.equal(r.error.code, 'BUDGET_EXCEEDED');
