@@ -18,6 +18,7 @@ const crypto = require('crypto');
 const { URL } = require('url');
 
 const data = require('./lib/data');
+const APP_VERSION = (() => { try { return require('./package.json').version; } catch { return data.version; } })();
 const profileStore = require('./lib/profile');
 const models = require('./lib/models');
 const agent = require('./lib/agent');
@@ -389,7 +390,7 @@ function handleApi(req, res, url) {
   const method = req.method || 'GET';
 
   if (p === '/api/meta' && method === 'GET') {
-    return send(res, 200, { name: '摸鱼Agent工作台', version: data.version, updated: data.updated, snapshotNote: data.SNAPSHOT_NOTE, disclaimer: '方案原型，不执行真实自动化、不接触真实凭据。' });
+    return send(res, 200, { name: '摸鱼Agent工作台', version: APP_VERSION, updated: data.updated, snapshotNote: data.SNAPSHOT_NOTE, disclaimer: '方案原型，不执行真实自动化、不接触真实凭据。' });
   }
   if (p === '/api/sections' && method === 'GET') {
     return send(res, 200, data.sections.map(({ id, name, icon, priority, status, goal }) => ({ id, name, icon, priority, status, goal })));
@@ -916,7 +917,7 @@ function start({ port, host, open, quiet, log, processHandlers } = {}) {
       const addr = server.address();
       const actualPort = addr && typeof addr === 'object' ? addr.port : PORT;
       const url = `http://${HOST}:${actualPort}`;
-      say(`摸鱼Agent工作台 v${data.version} running at ${url}`);
+      say(`摸鱼Agent工作台 v${APP_VERSION} running at ${url}`);
       say(`[数据目录] ${DATA_ROOT}（runs/ 与 data/ 在此，MOYU_DATA_DIR 可改）`);
       if (open !== false) openBrowser(url);
       say('含 agent loop 自动执行引擎；默认 mock，live 模式需在服务端设置模型 API key 环境变量。');

@@ -33,7 +33,7 @@ function crc32(buf) {
 }
 
 // ---- 收集文件 ----
-const EXCLUDE_DIRS = new Set(['runs', 'dist', 'node_modules', 'test', 'eval', '.git']);
+const EXCLUDE_DIRS = new Set(['runs', 'dist', 'dist-desktop', 'node_modules', 'test', 'eval', '.git']);
 function excluded(rel) {
   const parts = rel.split('/');
   if (parts.some((p) => EXCLUDE_DIRS.has(p))) return true;
