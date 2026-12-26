@@ -9,9 +9,10 @@
 - ✅ **找羊毛**：只读巡查好价/羊毛/AI 额度（V2EX 优惠信息官方 API、爱Q生活网公开列表、什么值得买全部好价），关注关键词命中优先、新鲜度过滤、同款去重、价值打分排序；不登录、不下单、不领券
 - ✅ **课程表**：周视图、单双周、当前/下节课、冲突检测、连续空闲窗口、ICS 日历导入导出、今日摘要与上课提醒（纯本地，不登录教务系统）
 - ✅ 可替换大模型：9 个预设（腾讯混元 Hy4/智谱/硅基流动/火山方舟/通义/DeepSeek/Kimi/自定义/mock），均 OpenAI 兼容
-- ✅ **通用 Agent 模式**：ReAct 工具循环（`fs.list/read/search/write/edit`、`shell.run`、`web.fetch`）+ skill 注册表（仓库根与 `skills/` 下的 SKILL.md）+ 专家子 agent（researcher/coder/reviewer/writer/math-modeler，白名单强制、深度上限 2）；副作用步逐个审批，批准后断点续跑
+- ✅ **通用 Agent 模式**：ReAct 工具循环（`fs.list/read/search/write/edit`、`shell.run`、`web.fetch`、**`browser.*` 浏览器自动化**）+ skill 注册表（仓库根与 `skills/` 下的 SKILL.md）+ 专家子 agent（researcher/coder/reviewer/writer/math-modeler，白名单强制、深度上限 2）；副作用步逐个审批，批准后断点续跑
 - ✅ jev 场景闭环：决策→起草→排序→fill-only 填入→审计，含工具契约、动作级审批、安全重试、异步 run/resume、planner/verifier/预算/低置信升级/长期记忆（agent framework v3）
 - ✅ 真实桌面模式：剪贴板读写（Windows），读对方消息 → 写回复到剪贴板，fill-only
+- ✅ **桌面窗口版**：Electron 壳（`desktop/main.js`，devDependency；内嵌服务、单实例、窗口状态记忆），`npm run desktop:dev` 开发运行、`npm run desktop:build` 打 Windows 安装包/便携版
 - ❌ 不自动发送消息、不碰支付、不接真实聊天软件；屏幕读取因安全策略禁用
 - ❌ 不登录教务系统、不爬取、不代抢课；课程表数据只存本机
 - ❌ API key 只从服务端环境变量读取，不落盘、不经过前端
@@ -21,6 +22,46 @@
 - **Windows exe（免安装）**：下载 `moyu-agent-workbench.exe` 双击运行，会自动打开浏览器到 http://127.0.0.1:3080 。数据（`runs/`、`data/`）保存在 **exe 同目录**，删 exe 前先备份该目录。exe 未做代码签名，首次运行 Windows SmartScreen 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」即可；介意的话用下面的压缩包源码版。`MOYU_NO_OPEN=1` 可关自动打开浏览器，`MOYU_DATA_DIR=<目录>` 可改数据目录，`MOYU_PORT` 改端口。
 - **压缩包（源码版）**：解压 `moyu-agent-workbench-v<版本>.zip`，Windows 双击 `start.bat`，macOS/Linux 执行 `./start.sh`（需 Node.js 18+），浏览器打开 http://127.0.0.1:3080 。
 - 自己打包：`npm run build:exe`（@yao-pkg/pkg，node22-win-x64，产物 `dist/`）与 `npm run build:zip`（零依赖自写 zip）。
+
+## 桌面窗口版（Electron）
+
+```bash
+cd moyu-agent-workbench
+npm install          # 只装 devDependencies（electron + electron-builder），运行时仍零依赖
+npm run desktop:dev  # 开发运行桌面窗口
+npm run desktop:build # 打 Windows 包（NSIS 安装包 + portable 便携版，产物 dist-desktop/）
+```
+
+桌面壳内嵌启动本地服务（随机回环端口），窗口加载本地 UI；单实例锁、窗口大小/位置记忆、外部链接用系统浏览器打开、`contextIsolation` 开/`nodeIntegration` 关。数据存在系统用户数据目录（`userData/data`，agent 工作区 `userData/workspace`），与 exe/zip 形态互不影响。体积说明：Electron 内置 Chromium，安装包约 80–150MB——这是桌面窗口的固有成本；介意体积用 exe（约 56MB）或 zip 源码版（约 243KB）。在 Linux 上 portable 便携版可直接交叉构建（约 74MB，已验证）；NSIS 安装包需要 wine 或 Windows，无 wine 时用 GitHub Actions windows runner 构建，workflow 模板见 `docs/release.md`。
+
+## 浏览器自动化（browser.* 工具）
+
+通用 Agent 可通过 CDP 驱动本机已装的 Chrome/Edge/Chromium（零依赖，不下载浏览器内核）：
+
+| 工具 | 说明 | 审批 |
+|---|---|---|
+| `browser.open` | 打开网页（SSRF 防护：拒绝私网/loopback/凭据 URL） | 否 |
+| `browser.snapshot` | 标题/URL/可见文本/可交互元素清单（带编号） | 否 |
+| `browser.click` | 按编号或 selector 点击 | **是** |
+| `browser.type` | 向输入框填文本（**密码字段拒绝代填**） | **是** |
+| `browser.screenshot` | 截图存数据目录 `screenshots/` | 否 |
+| `browser.close` | 关闭 agent 浏览器会话 | 否 |
+
+不提供 `browser.eval`（任意 JS 执行面太宽）。浏览器用独立 profile（数据目录 `browser-profile/`），不读你日常浏览器的 cookie/历史。默认 headless，`MOYU_BROWSER_HEADLESS=0` 可看窗口；找不到浏览器时用 `MOYU_BROWSER_PATH=<路径>` 指定；本地开发站点需显式 `MOYU_BROWSER_ALLOW_LOCAL=1` 才放行 loopback。CDP 传输用 Node 内置 WebSocket，**需要 Node ≥ 22**（Node 18/20 调用 browser 工具会明确报错提示升级，其余功能不受影响）。
+
+## 本地 / 离线模型（Ollama）
+
+模型下拉选「本地 Ollama（离线）」即可用本机模型，无 key、数据不出本机：
+
+```bash
+# 1) 安装 Ollama：https://ollama.com/download
+# 2) 拉一个模型（示例）
+ollama pull qwen2.5:7b        # 通用/中文
+ollama pull deepseek-r1:7b    # 推理
+# 3) 刷新工作台，模型下拉会标注已装模型；模型ID 留空自动用第一个已装模型
+```
+
+`GET /api/models/local` 探测可用性与已装列表，未安装时前端给出安装提示。本地模型质量/速度取决于本机硬件与模型大小（7B 量化约 4–5GB 磁盘，这也是某些 agent 安装包上 GB 的主因——模型权重不在本项目包内，按需自装）。长期记忆可选向量检索：`MOYU_EMBED_MODEL=nomic-embed-text`（先 `ollama pull nomic-embed-text`）后记忆检索走本地向量 + 关键词融合，向量服务不可用时静默回退关键词。
 
 ## 运行（源码）
 
@@ -34,7 +75,7 @@ npm start
 
 自定义端口：`MOYU_PORT=3081 node server.js`
 
-运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 198 项）：
+运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 212 项）：
 
 ```bash
 npm test

@@ -2092,8 +2092,30 @@ async function boot() {
     const meta = await get('/api/meta'); $('#ver').textContent = meta.version;
     state.models = await get('/api/models');
     const sel = $('#model-select');
-    sel.innerHTML = state.models.map((m) => `<option value="${m.id}" ${m.id === 'mock' ? 'selected' : ''}>${esc(m.label)}${m.mock ? '' : (m.keyReady ? ' ·✓' : ' ·无key')}</option>`).join('');
-    sel.onchange = () => { const m = state.models.find((x) => x.id === sel.value); $('#mode-pill').textContent = m?.mock ? 'mock' : 'live'; };
+    sel.innerHTML = state.models.map((m) => `<option value="${m.id}" ${m.id === 'mock' ? 'selected' : ''}>${esc(m.label)}${m.id === 'mock' || m.noKey ? '' : (m.keyReady ? ' ·✓' : ' ·无key')}</option>`).join('');
+    sel.onchange = () => {
+      const m = state.models.find((x) => x.id === sel.value);
+      $('#mode-pill').textContent = m?.id === 'mock' ? 'mock' : (m?.local ? 'local' : 'live');
+      if (m?.local && state.localModels?.length && !$('#model-id').value.trim()) {
+        $('#model-id').value = state.localModels[0];
+      }
+    };
+    // 本地 Ollama 探测：下拉项标注可用性与已装模型，未装给安装提示。
+    get('/api/models/local').then((local) => {
+      const opt = sel.querySelector('option[value="ollama"]');
+      if (!opt) return;
+      state.localModels = (local.models || []).map((m) => m.name);
+      if (local.available && state.localModels.length) {
+        opt.textContent = `本地 Ollama（离线）· ${state.localModels.join(' / ')}`;
+        opt.title = '已装模型：' + state.localModels.join(', ');
+      } else if (local.available) {
+        opt.textContent = '本地 Ollama（离线）· 未装模型';
+        opt.title = 'Ollama 已运行但无模型，先执行 ollama pull qwen2.5:7b';
+      } else {
+        opt.textContent = '本地 Ollama（离线）· 未安装';
+        opt.title = local.installHint || '未检测到 Ollama';
+      }
+    }).catch(() => {});
     await loadRuns();
   } catch (e) {
     $('#messages').innerHTML = `<div class="warnbox">无法连接后端：${esc(e.message)}<br>请先运行 node server.js（127.0.0.1:3080）</div>`;

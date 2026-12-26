@@ -77,10 +77,17 @@ const PRESETS = {
     free: false,
     note: '注册个人认证赠少量金额；长文本强。模型名以官网为准。',
   },
+  ollama: {
+    label: '本地 Ollama（离线）',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    model: 'qwen2.5:7b', env: '', free: true, local: true, noKey: true,
+    alt: ['qwen2.5:7b', 'deepseek-r1:7b', 'llama3.1:8b'],
+    note: '本机 Ollama OpenAI 兼容端点，无需 key、数据不出本机。先装 Ollama 并 ollama pull 模型；模型名以 /api/models/local 探测到的已装列表为准。',
+  },
   custom: {
     label: '自定义 OpenAI 兼容端点',
     baseUrl: '', model: '', env: 'CUSTOM_API_KEY', free: false,
-    note: '任何兼容 /chat/completions 的服务（含本地 Ollama / vLLM）。',
+    note: '任何兼容 /chat/completions 的服务（含本地 vLLM）。',
   },
 };
 
@@ -108,7 +115,8 @@ function extractJson(text) {
 function listPresets() {
   return Object.entries(PRESETS).map(([id, p]) => ({
     id, label: p.label, baseUrl: p.baseUrl, model: p.model, env: p.env,
-    free: p.free, alt: p.alt || [], note: p.note,
+    free: p.free, local: p.local === true, noKey: p.noKey === true,
+    alt: p.alt || [], note: p.note,
   }));
 }
 
@@ -157,7 +165,8 @@ function makeProvider({ preset, baseUrl, model, apiKey }) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + key,
+          // 本地 Ollama 无 key：不发空 Authorization，避免个别兼容层误判。
+          ...(key ? { 'Authorization': 'Bearer ' + key } : {}),
         },
         body: JSON.stringify({ model: name, messages, temperature, stream: false }),
         signal: ctrl.signal,

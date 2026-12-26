@@ -32,7 +32,7 @@ const BUILTIN = [
   {
     name: 'researcher', description: '调研：查文件与网页，汇总结论与出处',
     systemPrompt: '你是调研专家。先用 fs.search/fs.read 查本地资料，必要时 web.fetch 查公开网页；结论要标注来源（文件路径或 URL），区分事实与推测，不编造出处。',
-    tools: [...READ_TOOLS, 'web.fetch'],
+    tools: [...READ_TOOLS, 'web.fetch', 'browser.open', 'browser.snapshot', 'browser.screenshot'],
   },
   {
     name: 'coder', description: '编码：读代码、改代码、跑测试验证',

@@ -35,6 +35,7 @@ const timetableEval = require('./lib/eval/timetable.eval');
 const deals = require('./lib/deals');
 const chaoxing = require('./lib/chaoxing');
 const memoryStore = require('./lib/memory');
+const ollama = require('./lib/ollama');
 const { appPath, DATA_ROOT, IS_PACKAGED } = require('./lib/paths');
 const { spawn } = require('child_process');
 
@@ -47,8 +48,8 @@ process.on('uncaughtException', (err) => {
   console.error('[未捕获异常]', err && err.stack ? err.stack : err);
 });
 
-const HOST = process.env.MOYU_HOST || '127.0.0.1';
-const PORT = Number(process.env.MOYU_PORT || 3080);
+let HOST = process.env.MOYU_HOST || '127.0.0.1';
+let PORT = Number(process.env.MOYU_PORT || 3080);
 const PUB = appPath('public');
 
 // ---------- 本地 API 访问控制 ----------
@@ -159,7 +160,7 @@ function buildProvider(body) {
     && process.env.MOYU_ALLOW_CUSTOM_KEY_TO_REMOTE !== '1') {
     apiKey = '';
   }
-  if (preset !== 'mock' && preset !== 'custom' && !apiKey) {
+  if (preset !== 'mock' && preset !== 'custom' && !models.PRESETS[preset].noKey && !apiKey) {
     const e = new Error(`服务端未设置环境变量 ${models.PRESETS[preset].env}，无法以 live 模式运行。请在启动服务前设置。`);
     e.statusCode = 400; throw e;
   }
@@ -415,8 +416,12 @@ function handleApi(req, res, url) {
   if (p === '/api/models' && method === 'GET') {
     return send(res, 200, models.listPresets().map((m) => ({
       ...m,
-      keyReady: m.id === 'mock' ? true : Boolean(process.env[m.env]),
+      keyReady: (m.id === 'mock' || m.noKey) ? true : Boolean(process.env[m.env]),
     })));
+  }
+  if (p === '/api/models/local' && method === 'GET') {
+    // 本地 Ollama 探测：可用性 + 已装模型；未装时给安装提示，不报错。
+    return ollama.probeOllama().then((r) => send(res, 200, r));
   }
   if (p === '/api/tools' && method === 'GET') return send(res, 200, registry.listTools());
   if (p === '/api/desktop' && method === 'GET') return send(res, 200, desktop.capabilities());
@@ -677,15 +682,13 @@ function handleApi(req, res, url) {
   // ---------- Agent 长期记忆（本地 JSON，默认不注入上下文） ----------
   if (p === '/api/agent/memory/meta' && method === 'GET') return send(res, 200, memoryStore.describe());
   if (p === '/api/agent/memory' && method === 'GET') {
-    try {
-      const q = url.searchParams.get('q');
-      const kind = url.searchParams.get('kind') || undefined;
-      const limit = url.searchParams.get('limit');
-      const items = q
-        ? memoryStore.search(q, { kind, limit })
-        : memoryStore.list({ kind, limit });
-      return send(res, 200, { items, meta: memoryStore.describe() });
-    } catch (e) { return send(res, e.statusCode || 400, { error: e.message, code: e.code }); }
+    const q = url.searchParams.get('q');
+    const kind = url.searchParams.get('kind') || undefined;
+    const limit = url.searchParams.get('limit');
+    const pending = q ? memoryStore.searchSmart(q, { kind, limit }) : Promise.resolve(memoryStore.list({ kind, limit }));
+    return pending
+      .then((items) => send(res, 200, { items, meta: memoryStore.describe() }))
+      .catch((e) => send(res, e.statusCode || 400, { error: e.message, code: e.code }));
   }
   if (p === '/api/agent/memory' && method === 'POST') {
     return readJsonBody(req, (err, body) => {
@@ -871,17 +874,6 @@ const server = http.createServer((req, res) => {
   return serveStatic(req, res, url.pathname);
 });
 
-// 端口占用时不再抛未捕获异常打印整屏堆栈——给出清晰提示后快速退出。
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    console.error(`[启动失败] 端口 ${PORT} 已被占用。服务可能已在运行，请直接访问 http://${HOST}:${PORT}`);
-    console.error('如需重启：先停止占用该端口的进程（Ctrl+C 或关闭旧终端），或换端口 MOYU_PORT=3081 node server.js');
-    process.exit(1);
-  }
-  console.error('[启动失败]', err.message);
-  process.exit(1);
-});
-
 function openBrowser(url) {
   // 仅打包模式默认自动打开；MOYU_NO_OPEN=1 关闭，源码模式默认不开（MOYU_OPEN=1 可开）
   if (process.env.MOYU_NO_OPEN === '1') return;
@@ -891,18 +883,50 @@ function openBrowser(url) {
   try { spawn(cmd[0], cmd[1], { detached: true, stdio: 'ignore' }).unref(); } catch (_) { /* 打开失败不影响服务 */ }
 }
 
-server.listen(PORT, HOST, () => {
-  const url = `http://${HOST}:${PORT}`;
-  console.log(`摸鱼Agent工作台 v${data.version} running at ${url}`);
-  console.log(`[数据目录] ${DATA_ROOT}（runs/ 与 data/ 在此，MOYU_DATA_DIR 可改）`);
-  openBrowser(url);
-  console.log('含 agent loop 自动执行引擎；默认 mock，live 模式需在服务端设置模型 API key 环境变量。');
-  console.log('jev 工具集 fill-only：只填输入框，绝不自动发送、不碰支付。');
-  if (INSECURE) {
-    console.warn('[安全警告] MOYU_ALLOW_INSECURE=1：已关闭 Host/Origin/token 校验，仅可用于受信任的本地调试，切勿在联网/公网环境使用。');
-  } else {
-    console.log('[安全] 已启用 Host 白名单 + Origin 校验 + 会话 token（抵御 DNS rebinding）。');
-  }
-});
+/**
+ * 可编程启动（Electron 桌面壳 / 测试内嵌用）：start({port, host}) 返回
+ * Promise<{server, url, port, host}>；port=0 时系统分配。CLI 直接运行
+ * （node server.js / pkg exe）行为不变，仍自动监听并按原规则开浏览器。
+ */
+let started = false;
+function start({ port, host, open } = {}) {
+  if (started) return Promise.reject(new Error('服务已启动'));
+  if (port !== undefined) PORT = Number(port);
+  if (host) HOST = String(host);
+  started = true;
+  return new Promise((resolve, reject) => {
+    const onError = (err) => { started = false; reject(err); };
+    server.once('error', onError);
+    server.listen(PORT, HOST, () => {
+      server.removeListener('error', onError);
+      const addr = server.address();
+      const actualPort = addr && typeof addr === 'object' ? addr.port : PORT;
+      const url = `http://${HOST}:${actualPort}`;
+      console.log(`摸鱼Agent工作台 v${data.version} running at ${url}`);
+      console.log(`[数据目录] ${DATA_ROOT}（runs/ 与 data/ 在此，MOYU_DATA_DIR 可改）`);
+      if (open !== false) openBrowser(url);
+      console.log('含 agent loop 自动执行引擎；默认 mock，live 模式需在服务端设置模型 API key 环境变量。');
+      console.log('jev 工具集 fill-only：只填输入框，绝不自动发送、不碰支付。');
+      if (INSECURE) {
+        console.warn('[安全警告] MOYU_ALLOW_INSECURE=1：已关闭 Host/Origin/token 校验，仅可用于受信任的本地调试，切勿在联网/公网环境使用。');
+      } else {
+        console.log('[安全] 已启用 Host 白名单 + Origin 校验 + 会话 token（抵御 DNS rebinding）。');
+      }
+      resolve({ server, url, port: actualPort, host: HOST });
+    });
+  });
+}
 
-module.exports = { server, buildPlan, health };
+if (require.main === module) {
+  start().catch((err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`[启动失败] 端口 ${PORT} 已被占用。服务可能已在运行，请直接访问 http://${HOST}:${PORT}`);
+      console.error('如需重启：先停止占用该端口的进程（Ctrl+C 或关闭旧终端），或换端口 MOYU_PORT=3081 node server.js');
+    } else {
+      console.error('[启动失败]', err.message);
+    }
+    process.exit(1);
+  });
+}
+
+module.exports = { server, start, buildPlan, health };

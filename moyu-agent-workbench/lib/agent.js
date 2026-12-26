@@ -478,9 +478,9 @@ async function execute(state, provider, opts = {}) {
   }
 
 
-  function retrieveMemory() {
+  async function retrieveMemory() {
     try {
-      const hits = memoryStore.search(state.task || ctx.snapshot || '', {
+      const hits = await memoryStore.searchSmart(state.task || ctx.snapshot || '', {
         tags: options.memoryTags, limit: options.memoryLimit,
       });
       ctx.memory = hits.map((m) => ({ id: m.id, kind: m.kind, text: m.text, tags: m.tags }));
@@ -524,7 +524,7 @@ async function execute(state, provider, opts = {}) {
     }
 
     if (!state.loop.history) {
-      if (options.memory) retrieveMemory();
+      if (options.memory) await retrieveMemory();
       const memoryLines = (ctx.memory || []).map((m) => `- [${m.kind}] ${m.text}`).join('\n');
       state.loop.history = [
         {
@@ -717,7 +717,7 @@ async function execute(state, provider, opts = {}) {
 
     // 阶段三前置：记忆检索（显式开启）→ planner 规划 → 计划静态校验。
     if (state.nextStepIndex === 0 && !state.planned) {
-      if (options.memory) retrieveMemory();
+      if (options.memory) await retrieveMemory();
       if (options.planner) {
         try {
           const planned = await planner.planWithModel(model, {

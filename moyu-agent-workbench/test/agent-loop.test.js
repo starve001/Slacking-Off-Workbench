@@ -97,15 +97,15 @@ const act = (tool, args = {}, thought = '想') => ({ thought, action: { tool, ar
 const fin = (answer) => ({ thought: '收尾', final: { answer } });
 
 // ---------- 统一注册表 ----------
-test('registry: jev+workspace+skill+expert 合并，契约校验覆盖新工具', () => {
+test('registry: jev+workspace+browser+skill+expert 合并，契约校验覆盖新工具', () => {
   const list = registry.listTools();
   const names = list.map((t) => t.name);
   for (const n of ['jev.decide', 'fs.read', 'fs.write', 'shell.run', 'web.fetch',
-    'skill.list', 'skill.demo-skill', 'expert.researcher', 'expert.coder', 'expert.math-modeler']) {
+    'browser.open', 'browser.click', 'skill.list', 'skill.demo-skill', 'expert.researcher', 'expert.coder', 'expert.math-modeler']) {
     assert.ok(names.includes(n), '缺少工具 ' + n);
   }
   const sources = new Set(list.map((t) => t.source));
-  assert.deepEqual([...sources].sort(), ['expert', 'jev', 'skill', 'workspace']);
+  assert.deepEqual([...sources].sort(), ['browser', 'expert', 'jev', 'skill', 'workspace']);
   assert.throws(() => registry.validateArgs('fs.write', { path: 'a.txt' }), /参数不合契约/);
   assert.equal(registry.validateArgs('fs.write', { path: 'a.txt', content: 'x' }), true);
   // 只读专家免审批，含副作用白名单的专家委派需审批

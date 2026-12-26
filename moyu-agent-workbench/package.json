@@ -7,12 +7,14 @@
   "name": "moyu-agent-workbench",
   "private": true,
   "scripts": {
-    "check": "node --check server.js && node --check public/app.js && node --check lib/agent.js && node --check lib/jev-tools.js && node --check lib/decider.js && node --check lib/models.js && node --check lib/deals.js && node --check lib/chaoxing.js && node --check lib/planner.js && node --check lib/verifier.js && node --check lib/memory.js && node --check lib/structured.js && node --check eval/run.js && node --check lib/registry.js && node --check lib/loop.js && node --check lib/skills.js && node --check lib/experts.js && node --check lib/workspace-tools.js && node --check lib/paths.js && node --check scripts/build-zip.js",
+    "check": "node --check server.js && node --check public/app.js && node --check lib/agent.js && node --check lib/jev-tools.js && node --check lib/decider.js && node --check lib/models.js && node --check lib/deals.js && node --check lib/chaoxing.js && node --check lib/planner.js && node --check lib/verifier.js && node --check lib/memory.js && node --check lib/structured.js && node --check eval/run.js && node --check lib/registry.js && node --check lib/loop.js && node --check lib/skills.js && node --check lib/experts.js && node --check lib/workspace-tools.js && node --check lib/paths.js && node --check scripts/build-zip.js && node --check desktop/main.js && node --check lib/browser-tools.js && node --check lib/ollama.js",
     "start": "node server.js",
     "test": "node --test",
     "eval": "node eval/run.js",
     "build:exe": "npx -y @yao-pkg/pkg . --targets node22-win-x64 --output dist/moyu-agent-workbench.exe",
-    "build:zip": "node scripts/build-zip.js"
+    "build:zip": "node scripts/build-zip.js",
+    "desktop:dev": "electron .",
+    "desktop:build": "electron-builder --win nsis portable"
   },
   "version": "0.2.0",
   "bin": "server.js",
@@ -30,5 +32,48 @@
       "node22-win-x64"
     ],
     "outputPath": "dist"
-  }
+  },
+  "main": "desktop/main.js",
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.moyu.agentworkbench",
+    "productName": "摸鱼Agent",
+    "directories": {
+      "output": "dist-desktop"
+    },
+    "files": [
+      "desktop/**",
+      "server.js",
+      "lib/**",
+      "public/**",
+      "skills/**",
+      "config/**",
+      "data/*.example.json",
+      "docs/**",
+      "tools_python/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../SKILL.md",
+        "to": "SKILL.md"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "author": "Slacking-Off-Workbench contributors"
 }
