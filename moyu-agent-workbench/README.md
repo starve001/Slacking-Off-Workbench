@@ -5,6 +5,7 @@
 形态参考 DeepSeek Harness（dsh）的「本地 Web UI + 后端运行时」，含**自动任务执行引擎**（agent loop：计划→工具调用→观察→反思→闭环）：
 - ✅ 零依赖（Node 内置 http，不需要 `npm install`）
 - ✅ 前端原生 HTML/CSS/JS，无构建步骤
+- ✅ **找羊毛**：只读巡查好价/羊毛/AI 额度（V2EX 优惠信息官方 API、爱Q生活网公开列表、什么值得买全部好价），关注关键词命中优先、新鲜度过滤、同款去重、价值打分排序；不登录、不下单、不领券
 - ✅ **课程表**：周视图、单双周、当前/下节课、冲突检测、连续空闲窗口、ICS 日历导入导出、今日摘要与上课提醒（纯本地，不登录教务系统）
 - ✅ 可替换大模型：9 个预设（腾讯混元 Hy4/智谱/硅基流动/火山方舟/通义/DeepSeek/Kimi/自定义/mock），均 OpenAI 兼容
 - ✅ jev 场景闭环：决策→起草→排序→fill-only 填入→审计，含 gate 审批、重试/降级
@@ -25,7 +26,7 @@ npm start
 
 自定义端口：`MOYU_PORT=3081 node server.js`
 
-运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 128 项）：
+运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 142 项）：
 
 ```bash
 npm test
@@ -38,6 +39,7 @@ npm test
 | 页面 | 内容 |
 |---|---|
 | 总览 | 三版块卡片、架构四层图、迭代路线表 |
+| **找羊毛** | 关注关键词（localStorage 保存）、类型筛选（全部/羊毛/AI额度/好价）、来源状态与失败提示、价值分卡片、打开原帖；只读巡查，不下单不领券 |
 | **课程表** | 七周日视图（节次 × 星期）、单双周过滤、当前/下节课、连续空闲窗口、课程增删改、学期设置、JSON/ICS 导入、导出日历、上课提醒、独立自检 |
 | 刷课 / jev / 毕设竞赛 | 各版块六项 + 与模板复用关系 + GitHub 选型表 |
 | 会话 / 计划 | 选版块 → 生成模拟命令链 → 审批门禁（gate）演示 |
@@ -74,6 +76,8 @@ npm test
 | GET | `/api/timetable/export.ics` | 导出 `text/calendar`（含 10 分钟提醒） |
 | POST | `/api/timetable/demo` | 载入示例课表（demo=true，可清空） |
 | POST | `/api/timetable/eval` | 独立自检（PASS/FAIL/INCONCLUSIVE） |
+| GET | `/api/deals/meta` | 找羊毛数据源、只读边界、失败口径、参数说明 |
+| GET | `/api/deals?keywords=&limit=&maxAgeHours=&type=&refresh=1` | 只读巡查：selected 精选 + rejected 过滤统计 + sourceStatus 各源状态（ok/blocked/error） |
 | GET | `/api/course/meta` `/api/course/sessions` | 刷课平台清单/后端信息、会话列表 |
 | POST | `/api/course/create` | `{url,total,sessionId}` → 识别平台并创建会话（答题不可开启） |
 | POST | `/api/course/{id}/tick\|pause\|resume\|eval` | 推进章节 / 断点暂停恢复 / 验证码后恢复 / 独立核验 |
@@ -86,6 +90,15 @@ npm test
 | POST | `/api/project/create` | `{topic,genAuthToken}` → 立题（需 U2 生成前授权） |
 | POST | `/api/project/{id}/advance\|eval` | 推进阶段（write 需 adopt=true）/ 独立审计 |
 | DELETE | `/api/project/{id}` | 删除竞赛会话 |
+
+## 找羊毛（只读巡查）
+
+左侧导航「找羊毛」与课程表等版块平级。产品思路参考 [gyf2026/zhao-yang-mao](https://github.com/gyf2026/zhao-yang-mao)（MIT 许可）：关注清单命中优先、新鲜度闸门、同款只推一次、价值打分排序、限额展示；本板块为原生 Node 独立实现，未复制其脚本代码。
+
+- **数据源（固定白名单，API 不接受任意 URL，防 SSRF）**：V2EX 优惠信息节点官方公开 API、爱Q生活网公开活动列表、什么值得买「全部好价」公开列表。每个源独立超时（8s）、限响应大小（1.5MB）、失败隔离；重定向只允许跳到本源白名单域名。
+- **筛选与打分**：关注关键词（逗号分隔，最多 10 个，保存在浏览器 localStorage）命中硬优先；价值信号（免费/立减/红包/话费/AI 额度/历史低价/错价/大额金额等）+ 金额量级 + 新鲜度衰减打分；标题归一化去重（同款合并并标注来源）；默认展示 20 条、7 天内（V2EX 优惠节点是天级更新），可调 `limit`（1-50）/ `maxAgeHours`（1-720）/ `type`（全部/羊毛/AI额度/好价）。原始抓取结果缓存 5 分钟，`refresh=1` 强制重抓。
+- **失败口径**：源被验证码/风控拦截报 `blocked`，抓取/解析失败报 `error`，并在页面与 API `notice` 中明确提示结果不完整——**绝不把「没抓到」说成「没有好价」**。什么值得买对机房/频繁访问容易弹验证码，此时该源显示「被拦截」，其余源照常返回。
+- **只读边界**：不登录、不保存 cookie、不下单、不领券、不填任何表单；外部链接只在新标签打开原帖，是否参与由你自己决定。爱Q列表日期只精确到天，新鲜度按当天中午估算。
 
 ## 切换模型（live 模式）
 
