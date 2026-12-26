@@ -19,6 +19,8 @@
 
 ## 下载与运行（压缩包 / exe）
 
+当前版本 **v0.3.0**，更新内容见仓库根 [CHANGELOG.md](../CHANGELOG.md)。
+
 - **Windows exe（免安装）**：下载 `moyu-agent-workbench.exe` 双击运行，会自动打开浏览器到 http://127.0.0.1:3080 。数据（`runs/`、`data/`）保存在 **exe 同目录**，删 exe 前先备份该目录。exe 未做代码签名，首次运行 Windows SmartScreen 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」即可；介意的话用下面的压缩包源码版。`MOYU_NO_OPEN=1` 可关自动打开浏览器，`MOYU_DATA_DIR=<目录>` 可改数据目录，`MOYU_PORT` 改端口。
 - **压缩包（源码版）**：解压 `moyu-agent-workbench-v<版本>.zip`，Windows 双击 `start.bat`，macOS/Linux 执行 `./start.sh`（需 Node.js 18+），浏览器打开 http://127.0.0.1:3080 。
 - 自己打包：`npm run build:exe`（@yao-pkg/pkg，node22-win-x64，产物 `dist/`）与 `npm run build:zip`（零依赖自写 zip）。
