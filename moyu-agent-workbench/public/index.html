@@ -72,11 +72,28 @@
         <div class="composer-inner">
           <!-- 真实桌面已从顶部主界面降级到此处：可选 / 实验性，默认关闭 -->
           <details class="enhance-panel" id="enhance-panel">
-            <summary>增强选项 · 可选 / 实验性：真实桌面剪贴板桥接</summary>
+            <summary>增强选项 · 可选 / 实验性：真实桌面剪贴板桥接 · Planner · 长期记忆</summary>
             <div class="enhance-body">
               <div class="enhance-note">如需与真实聊天窗口联动，可开启剪贴板桥接；当前环境不支持读屏与自动发送。</div>
               <label class="desktop-toggle"><input type="checkbox" id="real-mode" /> 启用剪贴板桥接（真实桌面 · 实验性，默认关闭）</label>
               <label class="clipboard-hint" id="clipboard-hint" style="display:none">已开启：请先复制对方消息，回复将写入剪贴板，由你自行粘贴发送。</label>
+              <label class="desktop-toggle"><input type="checkbox" id="opt-planner" /> Planner 规划（模型选工具组计划，副作用步仍需审批）</label>
+              <label class="desktop-toggle"><input type="checkbox" id="opt-memory" /> 注入相关记忆（偏好/事实/经验）</label>
+              <label class="desktop-toggle"><input type="checkbox" id="opt-remember" /> 运行后沉淀经验（脱敏 lesson）</label>
+              <div class="memory-panel">
+                <div class="memory-head">长期记忆 <span class="muted small">本地保存，默认不注入</span></div>
+                <div id="memory-list" class="memory-list"><div class="muted small">加载中…</div></div>
+                <div class="memory-add">
+                  <select id="memory-kind" aria-label="记忆类型">
+                    <option value="preference">偏好</option>
+                    <option value="fact">事实</option>
+                    <option value="lesson">经验</option>
+                  </select>
+                  <input id="memory-text" type="text" placeholder="如：回复尽量简短，别用表情包" aria-label="记忆内容" />
+                  <input id="memory-tags" type="text" placeholder="标签,逗号分隔" aria-label="记忆标签" />
+                  <button class="btn" id="memory-add-btn" type="button">添加</button>
+                </div>
+              </div>
             </div>
           </details>
 

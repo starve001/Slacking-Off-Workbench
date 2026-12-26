@@ -7,6 +7,10 @@
  *         安全重试（仅幂等+可重试错误）、AbortSignal 真取消、落盘脱敏。
  * 阶段二：异步 run（startRun 立即返回）、状态机落盘、SSE 事件订阅、
  *         gate 拦截后 resume（不重跑已完成步）、cancel。
+ * 阶段三：planner（模型选工具组计划，lib/planner.js）+ verifier 静态/结果校验、
+ *         预算（maxSteps/maxDurationMs/maxModelCalls）、结构化输出修复、
+ *         低置信升级 gate、本地记忆注入/沉淀（lib/memory.js）、
+ *         observation 反馈与失败重规划一次。均为显式选项，默认行为与 v2 一致。
  *
  * 产品红线不变：fill-only、高危转人工、决策失败禁降级、审批一次性
  * （HTTP token 层）、trace/audit 脱敏。非决策工具失败不再降级 mock：
@@ -24,7 +28,10 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { tools, validateArgs, actionDigest } = require('./jev-tools');
+const { tools, validateArgs, actionDigest, listTools } = require('./jev-tools');
+const planner = require('./planner');
+const verifier = require('./verifier');
+const memoryStore = require('./memory');
 
 const RUNS = process.env.MOYU_RUNS_DIR
   ? path.resolve(process.env.MOYU_RUNS_DIR)
@@ -95,6 +102,8 @@ function redactRecord(record) {
     drafts: record.drafts ? record.drafts.map(() => '[redacted]') : null,
     ranked: record.ranked ? record.ranked.map((r) => ({ score: r.score, text: '[redacted]' })) : null,
     filled: record.filled ? '[redacted]' : null,
+    // 规划理由可能复述任务原文，落盘脱敏；observations 摘要本身已脱敏。
+    planRationale: record.planRationale ? '[redacted]' : null,
     redacted: true,
   };
 }
@@ -153,11 +162,28 @@ function createState(provider, opts) {
   const runId = validRunId(opts.runId)
     ? String(opts.runId)
     : ('RUN-' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase());
-  const maxSteps = Math.max(1, Math.min(Number(opts.maxSteps || 20) || 20, 50));
+  const budgetIn = (opts.budget && typeof opts.budget === 'object') ? opts.budget : {};
+  const maxSteps = Math.max(1, Math.min(Number(budgetIn.maxSteps ?? opts.maxSteps ?? 20) || 20, 50));
   const budget = {
     maxSteps,
     retry: Math.max(0, Math.min(Number(opts.retry ?? 1) || 0, 3)),
     timeoutMs: opts.timeoutMs ? Math.max(100, Number(opts.timeoutMs) || 8000) : null,
+    maxDurationMs: budgetIn.maxDurationMs ? Math.max(1, Number(budgetIn.maxDurationMs) || 0) : null,
+    maxModelCalls: budgetIn.maxModelCalls ? Math.max(1, Math.floor(Number(budgetIn.maxModelCalls)) || 0) : null,
+  };
+  // 阶段三选项快照：落盘保存，resume 时沿用（调用方新传的优先）。
+  const options = {
+    planner: opts.planner === true,
+    plannerFallback: opts.plannerFallback === 'default' ? 'default' : null,
+    replanOnFailure: opts.replanOnFailure === true,
+    verify: opts.verify === true,
+    confidenceThreshold: opts.confidenceThreshold == null
+      ? 0.5
+      : Math.max(0, Math.min(Number(opts.confidenceThreshold) || 0, 1)),
+    memory: opts.memory === true,
+    memoryTags: Array.isArray(opts.memoryTags) ? opts.memoryTags.slice(0, 10).map(String) : [],
+    memoryLimit: Math.max(1, Math.min(Number(opts.memoryLimit) || 5, 20)),
+    remember: opts.remember === true,
   };
   let plan = [];
   let planError = null;
@@ -169,14 +195,29 @@ function createState(provider, opts) {
     runId,
     status: 'queued',
     taskPreview: task.length > 24 ? task.slice(0, 24) + '…' : task,
+    task,
     provider: { id: provider.id, model: provider.model, mode: provider.mock ? 'mock' : 'live', requestedMode: provider.mock ? 'mock' : 'live' },
     providerSpec: opts.providerSpec || null,
     realMode: opts.realMode === true,
     plan,
+    planSource: options.planner ? 'planner_pending' : (opts.plan ? 'custom' : 'default'),
+    planRationale: null,
+    planned: false,
+    replanned: false,
+    verification: { plan: null, result: null },
+    escalation: null,
+    options,
+    usage: { stepsExecuted: 0, modelCalls: 0, repairAttempts: 0, durationMs: 0 },
+    memoryRetrieved: [],
+    memoryLessonId: null,
     planError: planError ? { message: planError.message, code: planError.code, step: planError.step || null } : null,
     nextStepIndex: 0,
     completedStepIds: [],
-    ctx: { runId, snapshot: task, decision: null, drafts: null, ranked: null, filled: null },
+    ctx: {
+      runId, snapshot: task, decision: null, drafts: null, ranked: null, filled: null,
+      observations: [], memory: [], repairAttempts: 0,
+      confidenceThreshold: options.confidenceThreshold,
+    },
     trace: [],
     pendingAction: null,
     error: null,
@@ -194,8 +235,16 @@ function persistState(state) {
   state.updatedAt = new Date().toISOString();
   const copy = JSON.parse(JSON.stringify(state));
   if (TERMINAL.has(state.status)) {
-    // 终态不再需要恢复：抹除 ctx 原文与完整结果，只留脱敏版。
-    copy.ctx = { runId: state.runId, snapshot: null, decision: state.ctx.decision || null, drafts: null, ranked: null, filled: null };
+    // 终态不再需要恢复：抹除 ctx 原文、任务原文、记忆原文与完整结果，只留脱敏版。
+    copy.task = null;
+    copy.ctx = {
+      runId: state.runId, snapshot: null, decision: state.ctx.decision || null,
+      drafts: null, ranked: null, filled: null,
+      observations: state.ctx.observations || [],
+      memory: (state.ctx.memory || []).map((m) => ({ id: m.id, kind: m.kind })),
+      repairAttempts: state.ctx.repairAttempts || 0,
+    };
+    copy.planRationale = state.planRationale && process.env.MOYU_AUDIT_FULL !== '1' ? '[redacted]' : state.planRationale;
     if (copy.result) copy.result = redactRecord(copy.result);
   }
   writeJsonAtomic(stateFile(state.runId), copy);
@@ -211,6 +260,11 @@ function publicState(state, entry) {
     providerSpec: state.providerSpec,
     realMode: state.realMode,
     plan: state.plan,
+    planSource: state.planSource || 'default',
+    verification: state.verification || null,
+    escalation: state.escalation || null,
+    usage: state.usage || null,
+    memoryRetrieved: state.memoryRetrieved || [],
     completedStepIds: state.completedStepIds,
     pendingAction: state.pendingAction,
     trace: state.trace,
@@ -244,6 +298,19 @@ function buildRecord(state) {
     pendingAction: state.pendingAction,
     completedStepIds: state.completedStepIds,
     budget: state.budget,
+    planSource: state.planSource || 'default',
+    planRationale: state.planRationale || null,
+    verification: state.verification || null,
+    escalation: state.escalation || null,
+    observations: ctx.observations || [],
+    usage: {
+      ...(state.usage || {}),
+      repairAttempts: ctx.repairAttempts || 0,
+      durationMs: state.finishedAt
+        ? Math.max(0, Date.parse(state.finishedAt) - Date.parse(state.startedAt))
+        : Math.max(0, Date.now() - Date.parse(state.startedAt)),
+    },
+    memory: { retrieved: state.memoryRetrieved || [], lessonId: state.memoryLessonId || null },
     startedAt: state.startedAt,
     finishedAt: state.finishedAt,
   };
@@ -272,6 +339,35 @@ function abortableDelay(ms, signal) {
   });
 }
 
+function budgetExceededError(what, state) {
+  const e = new Error(`预算超限：${what}（usage=${JSON.stringify(state.usage)} budget=${JSON.stringify(state.budget)}）`);
+  e.code = 'BUDGET_EXCEEDED';
+  e.retryable = false;
+  return e;
+}
+
+/**
+ * 模型调用计数包装：planner/decider/draft/repair 全部经此计数，
+ * 超 maxModelCalls / maxDurationMs 在调用前抛 BUDGET_EXCEEDED（不可重试）。
+ * anyjev 等不走 provider.chat 的后端不计入 modelCalls。
+ */
+function wrapProvider(provider, state) {
+  if (!provider || typeof provider.chat !== 'function') return provider;
+  return {
+    ...provider,
+    async chat(messages, chatOpts) {
+      if (state.budget.maxModelCalls && state.usage.modelCalls >= state.budget.maxModelCalls) {
+        throw budgetExceededError(`modelCalls 已达上限 ${state.budget.maxModelCalls}`, state);
+      }
+      if (state.budget.maxDurationMs && Date.now() - Date.parse(state.startedAt) > state.budget.maxDurationMs) {
+        throw budgetExceededError(`duration 已超 ${state.budget.maxDurationMs}ms`, state);
+      }
+      state.usage.modelCalls += 1;
+      return provider.chat(messages, chatOpts);
+    },
+  };
+}
+
 /**
  * 执行引擎：从 state.nextStepIndex 继续（新建与 resume 共用）。
  * approvals: {stepId: true|digest}。true 仅进程内兼容；HTTP 层只传 digest。
@@ -291,6 +387,17 @@ async function execute(state, provider, opts = {}) {
   const askHooks = (opts.askHooks && typeof opts.askHooks === 'object') ? opts.askHooks : {};
   const ctx = state.ctx;
   ctx.runId = state.runId;
+  ctx.observations = ctx.observations || [];
+  ctx.memory = ctx.memory || [];
+  // 阶段三选项：state 快照为底，本次调用显式传入的优先（resume 沿用原选项）。
+  const options = { ...(state.options || {}) };
+  for (const k of ['planner', 'plannerFallback', 'replanOnFailure', 'verify', 'confidenceThreshold', 'memory', 'memoryTags', 'memoryLimit', 'remember']) {
+    if (opts[k] !== undefined) options[k] = opts[k];
+  }
+  state.options = options;
+  ctx.confidenceThreshold = options.confidenceThreshold;
+  state.usage = state.usage || { stepsExecuted: 0, modelCalls: 0, repairAttempts: 0, durationMs: 0 };
+  const model = wrapProvider(provider, state);
 
   function log(step, event, extra) {
     const item = { ts: new Date().toISOString(), step, event, ...(extra || {}) };
@@ -325,6 +432,76 @@ async function execute(state, provider, opts = {}) {
     state.error = null;
     state.pendingAction = null;
 
+    // 阶段三前置：记忆检索（显式开启）→ planner 规划 → 计划静态校验。
+    if (state.nextStepIndex === 0 && !state.planned) {
+      if (options.memory) {
+        try {
+          const hits = memoryStore.search(state.task || ctx.snapshot || '', {
+            tags: options.memoryTags, limit: options.memoryLimit,
+          });
+          ctx.memory = hits.map((m) => ({ id: m.id, kind: m.kind, text: m.text, tags: m.tags }));
+          state.memoryRetrieved = hits.map((m) => m.id);
+          memoryStore.touch(state.memoryRetrieved);
+          log(0, 'memory_retrieved', { count: hits.length, ids: state.memoryRetrieved });
+        } catch (e) {
+          log(0, 'memory_failed', { error: e.message });
+        }
+      }
+      if (options.planner) {
+        try {
+          const planned = await planner.planWithModel(model, {
+            goal: state.task || ctx.snapshot || '',
+            tools: listTools(),
+            context: { memory: ctx.memory, observations: ctx.observations },
+            signal: controller.signal,
+            maxSteps: state.budget.maxSteps,
+          });
+          state.plan = normalizePlan(planned.steps);
+          state.planSource = 'planner';
+          state.planRationale = planned.rationale || null;
+          if (planned.repairAttempts) ctx.repairAttempts = (ctx.repairAttempts || 0) + planned.repairAttempts;
+          log(0, 'planned', {
+            steps: state.plan.map((s) => s.tool), repairAttempts: planned.repairAttempts,
+          });
+        } catch (e) {
+          if (controller.signal.aborted || e.code === 'CANCELLED') {
+            state.error = { message: '运行已取消', code: 'CANCELLED', step: 0 };
+            log(0, 'cancelled', { tool: 'planner' });
+            setStatus('cancelled');
+            return finish(state, entry);
+          }
+          if (options.plannerFallback === 'default' && e.code !== 'BUDGET_EXCEEDED') {
+            state.plan = normalizePlan(defaultPlan(state.task || ctx.snapshot || '', state.realMode));
+            state.planSource = 'planner_fallback_default';
+            log(0, 'planner_fallback', { error: e.message, code: e.code || null });
+          } else {
+            // 规划失败不降级 mock：直接 failed，保留 trace。
+            state.error = { message: e.message, code: e.code || 'PLANNER_FAILED', step: 0 };
+            log(0, 'planner_failed', { error: e.message, code: state.error.code });
+            setStatus('failed');
+            return finish(state, entry);
+          }
+        }
+      }
+      state.planned = true;
+      // 计划静态校验：planner 计划与显式 verify 时强制；默认/自定义计划只记录。
+      state.verification = state.verification || { plan: null, result: null };
+      state.verification.plan = verifier.verifyPlan(state.plan);
+      if (state.verification.plan.warnings.length) {
+        log(0, 'plan_verify_warnings', { warnings: state.verification.plan.warnings });
+      }
+      if (!state.verification.plan.ok && (options.planner || options.verify)) {
+        state.error = {
+          message: '计划校验未通过：' + state.verification.plan.errors.join('；'),
+          code: 'PLAN_VERIFY_FAILED', step: 0,
+        };
+        log(0, 'plan_verify_failed', { errors: state.verification.plan.errors });
+        setStatus('failed');
+        return finish(state, entry);
+      }
+      persistState(state);
+    }
+
     while (state.nextStepIndex < state.plan.length) {
       const step = state.plan[state.nextStepIndex];
       const tool = tools[step.tool];
@@ -334,6 +511,13 @@ async function execute(state, provider, opts = {}) {
         state.error = { message: '运行已取消', code: 'CANCELLED', step: step.id };
         log(step.id, 'cancelled', { tool: step.tool, durationMs: 0 });
         setStatus('cancelled');
+        return finish(state, entry);
+      }
+      // 预算：时长在每步开始检查（modelCalls 在 provider 包装层检查）。
+      if (state.budget.maxDurationMs && Date.now() - Date.parse(state.startedAt) > state.budget.maxDurationMs) {
+        state.error = { message: budgetExceededError(`duration 已超 ${state.budget.maxDurationMs}ms`, state).message, code: 'BUDGET_EXCEEDED', step: step.id };
+        log(step.id, 'budget_exceeded', { tool: step.tool, usage: { ...state.usage }, budget: state.budget });
+        setStatus('failed');
         return finish(state, entry);
       }
       if (!tool) {
@@ -358,6 +542,29 @@ async function execute(state, provider, opts = {}) {
         log(step.id, 'blocked_high_risk', { tool: step.tool, desc: step.desc, reason: 'ask_human', digest: step.digest, durationMs: Date.now() - stepStart });
         setStatus('awaiting_approval');
         return finish(state, entry);
+      }
+      // 低置信升级：决策 confidence 低于阈值时，副作用步强制再次确认。
+      // 初始 run 携带的批准不算数（批准时还不知道低置信）；resume 时批准
+      // 该动作 digest 才视为人工复核通过。
+      if (state.escalation && !state.escalation.acknowledged && tool.sideEffect) {
+        if (opts.isResume && approvals[step.id] === step.digest) {
+          state.escalation.acknowledged = true;
+          state.escalation.acknowledgedAt = new Date().toISOString();
+          log(step.id, 'escalation_acknowledged', { tool: step.tool, digest: step.digest, reason: state.escalation.reason });
+        } else {
+          state.pendingAction = { step: step.id, tool: step.tool, args: step.args, desc: step.desc, digest: step.digest, reason: 'low_confidence' };
+          state.error = {
+            message: `决策置信度 ${state.escalation.confidence} 低于阈值 ${state.escalation.threshold}，已升级人工复核，批准此动作后可续跑`,
+            code: 'LOW_CONFIDENCE_ESCALATION', step: step.id,
+          };
+          log(step.id, 'blocked_low_confidence', {
+            tool: step.tool, digest: step.digest,
+            confidence: state.escalation.confidence, threshold: state.escalation.threshold,
+            durationMs: Date.now() - stepStart,
+          });
+          setStatus('awaiting_approval');
+          return finish(state, entry);
+        }
       }
       // 审批门禁：绑定动作 digest。true 为进程内兼容，digest 必须精确匹配。
       if (step.gate) {
@@ -408,7 +615,7 @@ async function execute(state, provider, opts = {}) {
         try {
           ctx.signal = attemptCtrl.signal;
           result = await Promise.race([
-            Promise.resolve().then(() => tool.run(provider, step.args || {}, ctx, { signal: attemptCtrl.signal })),
+            Promise.resolve().then(() => tool.run(model, step.args || {}, ctx, { signal: attemptCtrl.signal })),
             new Promise((_, rej) => {
               attemptCtrl.signal.addEventListener('abort', () => {
                 const e = new Error(timedOut ? '工具超时' : '运行已取消');
@@ -448,6 +655,53 @@ async function execute(state, provider, opts = {}) {
           setStatus('cancelled');
           return finish(state, entry);
         }
+        ctx.observations.push({
+          step: step.id, tool: step.tool, ok: false,
+          error: lastErr.code || lastErr.message,
+        });
+        // 失败重规划（一次）：仅非副作用、非决策步；决策失败禁降级不重规划绕过，
+        // 预算超限不重规划。新计划副作用步 digest 变化会自然触发 gate 重新批准。
+        if (options.replanOnFailure && !state.replanned && !tool.sideEffect
+          && tool.kind !== 'decision' && lastErr.code !== 'BUDGET_EXCEEDED') {
+          state.replanned = true;
+          try {
+            const remainingBudget = state.budget.maxSteps - state.completedStepIds.length;
+            const replanned = await planner.planWithModel(model, {
+              goal: state.task || ctx.snapshot || '',
+              tools: listTools(),
+              context: {
+                memory: ctx.memory,
+                observations: ctx.observations,
+                failedStep: { id: step.id, tool: step.tool },
+                completedSteps: state.completedStepIds,
+              },
+              signal: controller.signal,
+              maxSteps: Math.max(1, remainingBudget),
+              idOffset: Math.max(0, ...state.plan.map((s) => s.id)),
+            });
+            const completed = state.plan.slice(0, state.nextStepIndex);
+            const newSteps = normalizePlan(replanned.steps);
+            const check = verifier.verifyPlan([...completed, ...newSteps]);
+            if (!check.ok) throw new planner.PlannerError('重规划校验未通过：' + check.errors.join('；'), 'PLAN_VERIFY_FAILED');
+            state.plan = [...completed, ...newSteps];
+            state.planSource = 'planner_replan';
+            if (replanned.repairAttempts) ctx.repairAttempts = (ctx.repairAttempts || 0) + replanned.repairAttempts;
+            log(step.id, 'replanned', {
+              failedTool: step.tool, error: lastErr.message,
+              newSteps: newSteps.map((s) => s.tool),
+            });
+            persistState(state);
+            continue;
+          } catch (replanErr) {
+            log(step.id, 'replan_failed', { error: replanErr.message, code: replanErr.code || null });
+            if (controller.signal.aborted || replanErr.code === 'CANCELLED') {
+              state.error = { message: '运行已取消', code: 'CANCELLED', step: step.id };
+              setStatus('cancelled');
+              return finish(state, entry);
+            }
+            // 重规划失败：按原失败收尾，不掩盖根因。
+          }
+        }
         if (tool.kind === 'decision') {
           state.error = { message: '决策模型调用失败且禁止降级为 mock，已转人工', code: 'DECISION_DEGRADE_FORBIDDEN', step: step.id };
           log(step.id, 'degrade_forbidden', { tool: step.tool, reason: lastErr.message, durationMs });
@@ -465,6 +719,23 @@ async function execute(state, provider, opts = {}) {
         result: summarize(result, step.tool),
         durationMs: Date.now() - stepStart,
       });
+      ctx.observations.push({ step: step.id, tool: step.tool, ok: true, summary: summarize(result, step.tool) });
+      state.usage.stepsExecuted += 1;
+      // 低置信升级登记：后续副作用步将被 gate 强制再次确认。
+      if (tool.kind === 'decision' && ctx.decision && ctx.decision.best_action !== 'ask_human') {
+        const threshold = options.confidenceThreshold;
+        if ((ctx.decision.needsHuman || ctx.decision.confidence < threshold) && threshold > 0) {
+          ctx.decision.needsHuman = true;
+          state.escalation = {
+            reason: 'low_confidence',
+            confidence: ctx.decision.confidence,
+            threshold,
+            step: step.id,
+            acknowledged: false,
+          };
+          log(step.id, 'escalation', { reason: 'low_confidence', confidence: ctx.decision.confidence, threshold });
+        }
+      }
       state.completedStepIds.push(step.id);
       state.nextStepIndex += 1;
       persistState(state);
@@ -495,9 +766,28 @@ async function execute(state, provider, opts = {}) {
       }
     }
 
+    // 结果校验：decision 合法 / drafts 非空 / filled 与候选一致 / 高危无 filled。
+    const completedKinds = new Set(state.plan
+      .filter((s) => state.completedStepIds.includes(s.id))
+      .map((s) => tools[s.tool] && tools[s.tool].kind).filter(Boolean));
+    state.verification = state.verification || { plan: null, result: null };
+    state.verification.result = verifier.verifyResult(ctx, state.plan, { completedKinds });
+    if (!state.verification.result.ok) {
+      const highRisk = ctx.decision?.best_action === 'ask_human' && Boolean(ctx.filled);
+      state.error = {
+        message: '结果校验未通过：' + state.verification.result.errors.join('；'),
+        code: 'RESULT_VERIFY_FAILED', step: state.plan.length,
+      };
+      log(state.plan.length + 1, 'result_verify_failed', { errors: state.verification.result.errors });
+      setStatus(highRisk ? 'awaiting_approval' : 'failed');
+      return finish(state, entry);
+    }
     state.error = null;
     state.pendingAction = null;
-    log(state.plan.length + 1, 'done', { filled: fingerprint(ctx.filled), auto_sent: false });
+    log(state.plan.length + 1, 'done', {
+      filled: fingerprint(ctx.filled), auto_sent: false,
+      usage: { ...state.usage, repairAttempts: ctx.repairAttempts || 0 },
+    });
     setStatus('done');
     return finish(state, entry);
   } finally {
@@ -507,6 +797,22 @@ async function execute(state, provider, opts = {}) {
 }
 
 function finish(state, entry) {
+  // 记忆沉淀（显式 remember）：终态写一条脱敏 lesson——只含状态/意图/错误码，
+  // 不含任务原文、候选或 filled 明文。
+  if (TERMINAL.has(state.status) && state.options?.remember && !state.memoryLessonId) {
+    try {
+      const d = state.ctx.decision || {};
+      const lesson = memoryStore.add({
+        kind: 'lesson',
+        text: `agent run ${state.status}：意图=${d.intent || '未知'} 危险=${d.danger ?? '-'} `
+          + `计划来源=${state.planSource || 'default'} 完成步=${state.completedStepIds.length}/${state.plan.length}`
+          + (state.error ? ` 错误=${state.error.code}` : '')
+          + (state.escalation ? ' 低置信升级' : ''),
+        tags: [d.intent, state.status, state.planSource].filter(Boolean),
+      });
+      state.memoryLessonId = lesson.id;
+    } catch (_) { /* 记忆写入失败不影响 run 结果 */ }
+  }
   const record = buildRecord(state);
   state.result = record;
   entry.lastRecord = record;
@@ -578,7 +884,7 @@ function resumeRun(provider, runId, opts = {}) {
   persistState(state);
   entry.promise = new Promise((resolve) => {
     setImmediate(async () => {
-      try { resolve(await execute(state, provider, opts)); }
+      try { resolve(await execute(state, provider, { ...opts, isResume: true })); }
       catch (e) {
         state.error = { message: e.message, code: e.code || 'RUN_FAILED', step: e.step || null };
         state.status = 'failed';

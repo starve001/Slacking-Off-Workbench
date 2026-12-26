@@ -18,7 +18,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { extractJson } = require('./models');
+const { parseStructured } = require('./structured');
 const decider = require('./decider');
 const desktop = require('./desktop');
 
@@ -138,8 +138,12 @@ const tools = {
     output: '{intent, danger, should_reply_now, best_action, confidence, source}',
     risk: 'external', sideEffect: false, idempotent: true, requiresApproval: false, timeoutMs: 20000,
     async run(provider, args, ctx, { signal } = {}) {
-      const d = await decider.decide(provider, ctx.snapshot || '', { ...(args.decider || {}), signal });
+      const d = await decider.decide(provider, ctx.snapshot || '', {
+        ...(args.decider || {}), signal,
+        confidenceThreshold: ctx.confidenceThreshold,
+      });
       ctx.decision = d;
+      if (d.repairAttempts) ctx.repairAttempts = (ctx.repairAttempts || 0) + d.repairAttempts;
       return d;
     },
   },
@@ -150,12 +154,30 @@ const tools = {
     output: '{drafts: string[3]}',
     risk: 'external', sideEffect: false, idempotent: true, requiresApproval: true, timeoutMs: 30000,
     async run(provider, args, ctx, { signal } = {}) {
+      const memoryLines = (ctx.memory || []).map((m) => `- [${m.kind}] ${m.text}`).join('\n');
       const r = await provider.chat([
         { role: 'system', content: '你是 draft 起草函数。基于会话与决策，输出 3 条口语化中文候选回复的 JSON 数组，不输出解释。' },
-        { role: 'user', content: `会话：${ctx.snapshot || '(无)'}\n决策：${JSON.stringify(ctx.decision || {})}` },
+        {
+          role: 'user',
+          content: `会话：${ctx.snapshot || '(无)'}\n决策：${JSON.stringify(ctx.decision || {})}`
+            + (memoryLines ? `\n相关记忆（偏好/事实/经验，起草时参考）：\n${memoryLines}` : ''),
+        },
       ], { signal });
-      let list = extractJson(r.content);
-      if (!Array.isArray(list)) list = [String(r.content || '').trim()];
+      // 结构化修复：非数组输出回喂修复一次（mock 不触发）；修复后仍非法则报错，
+      // 不再把整段原文当候选蒙混过关。mock 的纯文本兜底保留（离线闭环兼容）。
+      const parsed = await parseStructured(provider, r && r.content, {
+        signal, expect: 'array', schemaHint: '["候选1","候选2","候选3"]',
+      });
+      if (parsed.repairAttempts) ctx.repairAttempts = (ctx.repairAttempts || 0) + parsed.repairAttempts;
+      let list = parsed.value;
+      if (!Array.isArray(list)) {
+        if (!provider.mock) {
+          const e = new Error('起草输出不是 JSON 数组且修复失败：' + parsed.error);
+          e.code = 'STRUCTURED_OUTPUT_INVALID'; e.retryable = false;
+          throw e;
+        }
+        list = [String(r.content || '').trim()];
+      }
       ctx.drafts = list.slice(0, 3).map((x) => safe(x));
       return { drafts: ctx.drafts };
     },

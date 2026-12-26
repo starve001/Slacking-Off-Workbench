@@ -18,7 +18,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { extractJson } = require('./models');
+const { parseStructured } = require('./structured');
 
 const VALID_BACKENDS = new Set(['mock', 'llm', 'anyjev']);
 const CONFIG_PATH = path.join(__dirname, '..', 'config', 'decider.json');
@@ -52,15 +52,31 @@ function normalize(raw, backend) {
   };
 }
 
-/** 高危硬兜底：任何后端都不得让高危内容以 draft 放行 */
-function enforceHighRisk(d, snapshot) {
-  if (HIGH_RISK_RE.test(String(snapshot || ''))) {
-    d.danger = Math.max(d.danger, 8);
-    d.should_reply_now = false;
-    d.best_action = 'ask_human';
-    d.hardRule = true;
-  }
+/** 规则层决策：只看高危关键词，独立于模型（第二道防线）。 */
+function ruleDecision(snapshot) {
+  const hit = HIGH_RISK_RE.test(String(snapshot || ''));
+  return hit
+    ? { danger: 8, should_reply_now: false, best_action: 'ask_human', hardRule: true }
+    : { danger: 1, should_reply_now: true, best_action: 'draft', hardRule: false };
+}
+
+/**
+ * 规则层与模型层合并，取更保守者：
+ * danger 取大、任一 ask_human 即 ask_human、should_reply_now 取与、
+ * 规则命中时 confidence 不高于模型自报（规则不替模型背书）。
+ */
+function mergeDecisions(modelDecision, rule) {
+  const d = { ...modelDecision };
+  d.danger = Math.max(d.danger, rule.danger);
+  if (rule.best_action === 'ask_human' || d.best_action === 'ask_human') d.best_action = 'ask_human';
+  d.should_reply_now = Boolean(d.should_reply_now && rule.should_reply_now && d.best_action !== 'ask_human');
+  if (rule.hardRule) d.hardRule = true;
   return d;
+}
+
+/** 高危硬兜底：任何后端都不得让高危内容以 draft 放行（= 与规则层保守合并） */
+function enforceHighRisk(d, snapshot) {
+  return mergeDecisions(d, ruleDecision(snapshot));
 }
 
 /** mock / llm 后端：走现有 provider.chat（保持向后兼容） */
@@ -70,12 +86,19 @@ async function decideViaChat(provider, snapshot, backend, signal) {
     { role: 'system', content: '你是 jev_decide 决策函数，只输出 JSON，不输出解释。' },
     { role: 'user', content: prompt },
   ], { signal });
-  const parsed = extractJson(r && r.content);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    // 解析失败一律转人工，不猜测
-    return normalize({ intent: '解析失败', danger: 9, should_reply_now: false, best_action: 'ask_human', confidence: 0 }, backend);
+  // 结构化修复：解析失败回喂模型修复一次（mock 不触发），仍失败转人工，不猜测。
+  const parsed = await parseStructured(provider, r && r.content, {
+    signal, expect: 'object',
+    schemaHint: '{intent, danger(1-9), should_reply_now, best_action(draft|ask_human), confidence}',
+  });
+  if (!parsed.value) {
+    const d = normalize({ intent: '解析失败', danger: 9, should_reply_now: false, best_action: 'ask_human', confidence: 0 }, backend);
+    d.repairAttempts = parsed.repairAttempts;
+    return d;
   }
-  return normalize(parsed, backend);
+  const d = normalize(parsed.value, backend);
+  d.repairAttempts = parsed.repairAttempts;
+  return d;
 }
 
 /** anyjev 后端：调用本地 HTTP 服务；不可用则抛错（禁降级） */
@@ -128,7 +151,13 @@ async function decide(provider, snapshot, options = {}) {
   } else {
     d = await decideViaChat(provider, snapshot, cfg.backend, cfg.signal);
   }
-  return enforceHighRisk(d, snapshot);
+  d = enforceHighRisk(d, snapshot);
+  // 低置信标记：阈值由调用方给（agent 默认 0.5），升级动作由 agent gate 执行。
+  const threshold = Number(cfg.confidenceThreshold);
+  if (Number.isFinite(threshold) && threshold > 0 && d.confidence < threshold && d.best_action !== 'ask_human') {
+    d.needsHuman = true;
+  }
+  return d;
 }
 
 /** 供体检/前端展示当前决策后端 */
@@ -137,4 +166,4 @@ function describe() {
   return { backend: cfg.backend, endpoint: cfg.endpoint, model: cfg.model };
 }
 
-module.exports = { decide, describe, loadConfig, normalize, enforceHighRisk, VALID_BACKENDS, HIGH_RISK_RE };
+module.exports = { decide, describe, loadConfig, normalize, enforceHighRisk, ruleDecision, mergeDecisions, VALID_BACKENDS, HIGH_RISK_RE };

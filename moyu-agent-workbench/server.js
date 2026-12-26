@@ -34,6 +34,7 @@ const timetable = require('./lib/timetable');
 const timetableEval = require('./lib/eval/timetable.eval');
 const deals = require('./lib/deals');
 const chaoxing = require('./lib/chaoxing');
+const memoryStore = require('./lib/memory');
 
 // 进程级兜底：本地工具应"出错但不崩"，避免单个漏网 async 拒绝导致整个服务退出。
 // 注意：这只是防护网，正常路径仍须在各路由内 try/catch（见 /api/course/create 的教训）。
@@ -169,6 +170,26 @@ function buildProvider(body) {
 function approvalsFromBody(body, req) {
   if (!body.approvalToken) return {};
   return consumeApproval(body.approvalToken, req.headers['x-moyu-token'] || '');
+}
+
+/** 阶段三 run 选项白名单透传（planner/预算/记忆等），类型在 agent 层再收敛。 */
+function agentOptionsFromBody(body) {
+  const out = {};
+  for (const k of ['planner', 'replanOnFailure', 'verify', 'memory', 'remember']) {
+    if (body[k] !== undefined) out[k] = body[k] === true;
+  }
+  if (body.plannerFallback !== undefined) out.plannerFallback = body.plannerFallback === 'default' ? 'default' : null;
+  if (body.confidenceThreshold !== undefined) out.confidenceThreshold = Number(body.confidenceThreshold);
+  if (Array.isArray(body.memoryTags)) out.memoryTags = body.memoryTags.slice(0, 10).map(String);
+  if (body.memoryLimit !== undefined) out.memoryLimit = Number(body.memoryLimit);
+  if (body.budget && typeof body.budget === 'object' && !Array.isArray(body.budget)) {
+    out.budget = {
+      maxSteps: body.budget.maxSteps,
+      maxDurationMs: body.budget.maxDurationMs,
+      maxModelCalls: body.budget.maxModelCalls,
+    };
+  }
+  return out;
 }
 
 const MAX_JSON_BODY_BYTES = 1_000_000;
@@ -619,6 +640,34 @@ function handleApi(req, res, url) {
       .catch((e) => send(res, e.statusCode || 400, { error: e.message, code: e.code }));
   }
 
+  // ---------- Agent 长期记忆（本地 JSON，默认不注入上下文） ----------
+  if (p === '/api/agent/memory/meta' && method === 'GET') return send(res, 200, memoryStore.describe());
+  if (p === '/api/agent/memory' && method === 'GET') {
+    try {
+      const q = url.searchParams.get('q');
+      const kind = url.searchParams.get('kind') || undefined;
+      const limit = url.searchParams.get('limit');
+      const items = q
+        ? memoryStore.search(q, { kind, limit })
+        : memoryStore.list({ kind, limit });
+      return send(res, 200, { items, meta: memoryStore.describe() });
+    } catch (e) { return send(res, e.statusCode || 400, { error: e.message, code: e.code }); }
+  }
+  if (p === '/api/agent/memory' && method === 'POST') {
+    return readJsonBody(req, (err, body) => {
+      if (err) return sendJsonBodyError(res, err);
+      try { return send(res, 201, memoryStore.add(body)); }
+      catch (e) { return send(res, e.statusCode || 400, { error: e.message, code: e.code }); }
+    });
+  }
+  const memoryMatch = p.match(/^\/api\/agent\/memory\/([^/]+)$/);
+  if ((p === '/api/agent/memory' || memoryMatch) && method === 'DELETE') {
+    const id = memoryMatch ? decodeURIComponent(memoryMatch[1]) : url.searchParams.get('id');
+    if (!id) return send(res, 200, { cleared: memoryStore.clear() });
+    const ok = memoryStore.remove(id);
+    return ok ? send(res, 200, { deleted: true }) : send(res, 404, { error: 'memory not found' });
+  }
+
   if (p === '/api/agent/approval' && method === 'POST') {
     // 签发一次性审批凭证，绑定具体动作 digest（actions 或旧 steps+默认计划）。
     return readJsonBody(req, (err, body) => {
@@ -650,6 +699,7 @@ function handleApi(req, res, url) {
           timeoutMs: body.timeoutMs,
           runId: body.runId,
           providerSpec,
+          ...agentOptionsFromBody(body),
         });
         return send(res, 200, record);
       } catch (e) { return send(res, e.statusCode || 400, { error: e.message, code: e.code }); }
@@ -672,6 +722,7 @@ function handleApi(req, res, url) {
           timeoutMs: body.timeoutMs,
           runId: body.runId,
           providerSpec,
+          ...agentOptionsFromBody(body),
         });
         return send(res, 202, state);
       } catch (e) { return send(res, e.statusCode || 400, { error: e.message, code: e.code }); }
@@ -716,7 +767,7 @@ function handleApi(req, res, url) {
           // provider 按请求体或落盘 providerSpec 重建（key 仍只从环境变量取）。
           const spec = body.preset ? body : { ...(current.providerSpec || {}), preset: (current.providerSpec || {}).preset || 'mock' };
           const { provider } = buildProvider(spec);
-          const state = agent.resumeRun(provider, runId, { approvals: approvalsObj });
+          const state = agent.resumeRun(provider, runId, { approvals: approvalsObj, ...agentOptionsFromBody(body) });
           return send(res, 202, state);
         } catch (e) {
           const code = e.code === 'RUN_NOT_FOUND' ? 404 : e.code === 'RUN_NOT_RESUMABLE' || e.code === 'RUN_BUSY' ? 409 : (e.statusCode || 400);
