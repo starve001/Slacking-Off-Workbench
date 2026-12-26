@@ -9,13 +9,16 @@
  * 容量上限 MOYU_MEMORY_MAX（默认 500，超限淘汰最久未用）；
  * TTL MOYU_MEMORY_TTL_DAYS（默认 180 天，0 关闭，按 lastUsedAt/createdAt 清理）。
  *
- * 检索为关键词打分（拉丁词 + 中文二元组），零依赖、无向量库；
+ * 检索默认关键词打分（拉丁词 + 中文二元组），零依赖、无向量库；
+ * 设置 MOYU_EMBED_MODEL 后可选本地 Ollama 向量检索（searchSmart，
+ * 余弦与关键词融合，向量存条目 embedding 字段；失败静默回退关键词）。
  * 注入 planner/draft 上下文前由 agent 显式开启（opts.memory），默认不读不写。
  */
 
 const fs = require('fs');
 const path = require('path');
 const { dataPath } = require('./paths');
+const ollama = require('./ollama');
 const crypto = require('crypto');
 
 const KINDS = new Set(['preference', 'fact', 'lesson']);
@@ -100,6 +103,8 @@ function add({ kind, text, tags } = {}) {
   };
   const items = prune([...loadAll(), item]);
   saveAll(items);
+  // 向量可选：异步补算不阻塞写入；失败静默（检索时回退关键词）。
+  if (embedModel()) enrichEmbeddings().catch(() => {});
   return item;
 }
 
@@ -155,6 +160,54 @@ function search(query, { tags, limit, kind } = {}) {
   return scored.slice(0, n).map((x) => x.item);
 }
 
+function embedModel() { return String(process.env.MOYU_EMBED_MODEL || '').trim(); }
+
+/** 为缺向量条目补算 embedding 并落盘。返回 {updated, failed}；未启用返回 null。 */
+async function enrichEmbeddings({ embedImpl } = {}) {
+  const model = embedModel();
+  if (!model && !embedImpl) return null;
+  const embed = embedImpl || ((text) => ollama.embedText(text, { model }));
+  const items = loadAll();
+  let updated = 0; let failed = 0;
+  for (const item of items) {
+    if (Array.isArray(item.embedding) && item.embedding.length && item.embedModel === (model || 'injected')) continue;
+    try {
+      item.embedding = await embed(item.text + ' ' + (item.tags || []).join(' '));
+      item.embedModel = model || 'injected';
+      updated++;
+    } catch (_) { failed++; }
+  }
+  if (updated) saveAll(prune(items));
+  return { updated, failed };
+}
+
+/**
+ * 智能检索：MOYU_EMBED_MODEL 未设置时等价 search()（关键词）。
+ * 设置后融合余弦相似度（权重 3）与关键词分；向量服务失败静默回退。
+ */
+async function searchSmart(query, opts = {}, { embedImpl } = {}) {
+  const model = embedModel();
+  if (!model && !embedImpl) return search(query, opts);
+  try {
+    await enrichEmbeddings({ embedImpl });
+    const embed = embedImpl || ((text) => ollama.embedText(text, { model }));
+    const qVec = await embed(String(query || ''));
+    let items = prune(loadAll());
+    if (opts.kind) items = items.filter((x) => x.kind === opts.kind);
+    const n = Math.max(1, Math.min(Number(opts.limit) || 5, 50));
+    const keywordHits = new Map(search(query, { ...opts, limit: 50 }).map((x, i) => [x.id, 50 - i]));
+    const scored = items.map((item) => {
+      const cos = Array.isArray(item.embedding) ? ollama.cosine(qVec, item.embedding) : 0;
+      const kw = (keywordHits.get(item.id) || 0) / 50;
+      return { item, score: cos * 3 + kw + Math.min(item.uses || 0, 10) * 0.05, cos };
+    }).filter((x) => x.cos > 0.3 || keywordHits.has(x.item.id));
+    scored.sort((a, b) => b.score - a.score || Date.parse(b.item.createdAt) - Date.parse(a.item.createdAt));
+    return scored.slice(0, n).map((x) => x.item);
+  } catch (_) {
+    return search(query, opts); // 向量失败静默回退关键词
+  }
+}
+
 /** 标记使用（uses+1、lastUsedAt 刷新），供 TTL/淘汰与排序。 */
 function touch(ids) {
   if (!Array.isArray(ids) || !ids.length) return 0;
@@ -177,8 +230,11 @@ function describe() {
     count: loadAll().length,
     max: Number(process.env.MOYU_MEMORY_MAX ?? 500),
     ttlDays: Number(process.env.MOYU_MEMORY_TTL_DAYS ?? 180),
+    embedding: embedModel()
+      ? { enabled: true, model: embedModel(), note: '本地 Ollama 向量 + 关键词融合；向量服务失败静默回退关键词。' }
+      : { enabled: false, model: null, note: '关键词检索；设置 MOYU_EMBED_MODEL=<ollama 模型> 启用本地向量检索。' },
     note: '默认不注入上下文；run 时显式 memory:true 才检索，remember:true 才写入 lesson（脱敏摘要）。',
   };
 }
 
-module.exports = { list, add, remove, clear, search, touch, describe, tokenize, MemoryError, KINDS };
+module.exports = { list, add, remove, clear, search, searchSmart, enrichEmbeddings, touch, describe, tokenize, MemoryError, KINDS };

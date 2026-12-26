@@ -24,3 +24,6 @@ data/experts.local.json
 
 # 发布打包产物
 dist/
+
+# Electron 桌面打包产物
+dist-desktop/

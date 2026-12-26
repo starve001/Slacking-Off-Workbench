@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 统一工具注册表：jev workflow 工具 + 工作区工具（fs/shell/web）
+ * 统一工具注册表：jev workflow 工具 + 工作区工具（fs/shell/web）+ 浏览器工具（CDP）
  * + skill 工具 + 专家工具，合并为一个 registry 供 planner / loop /
  * listTools / 审批解析共用。旧工具名不变。
  *
@@ -12,11 +12,12 @@
 
 const jev = require('./jev-tools');
 const workspace = require('./workspace-tools');
+const browser = require('./browser-tools');
 const skills = require('./skills');
 const experts = require('./experts');
 
 function buildTools() {
-  const base = { ...jev.tools, ...workspace.tools, ...skills.skillTools() };
+  const base = { ...jev.tools, ...workspace.tools, ...browser.tools, ...skills.skillTools() };
   // 两遍：先拿到专家名（白名单可引用 expert.*），再正式注册专家工具。
   const prelim = experts.loadExperts(Object.keys(base));
   const known = [...Object.keys(base), ...prelim.experts.map((e) => 'expert.' + e.name)];
