@@ -1117,3 +1117,25 @@ pre.json {
 .deals-empty { color: var(--text-2); font-size: 13px; line-height: 1.7; }
 .deals-foot { line-height: 1.7; padding: 0 4px 8px; }
 .deals-foot a { color: var(--accent); }
+
+/* ============================================================
+   学习通课程（本地管理）
+   ============================================================ */
+.chaoxing { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.cx-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-top: 14px; }
+.cx-stat { background: rgba(255,255,255,.03); border: 1px solid var(--line); border-radius: 12px; padding: 12px; text-align: center; }
+.cx-stat-value { font-size: 22px; font-weight: 800; }
+.cx-stat-bad .cx-stat-value { color: #f87171; }
+.cx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; margin-bottom: 16px; }
+.cx-card { display: flex; flex-direction: column; gap: 8px; }
+.cx-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cx-due { margin-left: auto; }
+.cx-overdue { color: #f87171; font-weight: 700; }
+.cx-badge-overdue { color: #f87171; border-color: rgba(248,113,113,.5); }
+.cx-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: auto; }
+.cx-link { text-decoration: none; display: inline-flex; align-items: center; }
+.cx-form { flex-wrap: wrap; }
+.cx-form .plan-input { flex: 1 1 180px; }
+.cx-score { width: 76px; flex: none; min-height: 36px; padding: 6px 8px; }
+.cx-h { margin: 4px 2px 12px; font-size: 15px; }
+.cx-io { width: 100%; font-family: var(--mono); font-size: 12px; }
