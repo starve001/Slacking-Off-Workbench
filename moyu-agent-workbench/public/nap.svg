@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 116" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <title>课间小憩 · 在课本上打盹的猫</title>
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      .zz { animation: breathe 3.8s ease-in-out infinite; }
+      @keyframes breathe { 50% { transform: translate(1px, -3px); } }
+    }
+  </style>
+  <defs>
+    <path id="cat" d="M27 71Q21 63 24 49L28 21Q29 15 35 18L55 29Q66 26 81 29L99 17Q106 13 106 22L109 42Q125 46 128 62C138 62 135 51 133 47C128 37 140 33 145 42C155 63 141 78 124 77L109 88H42Z"/>
+    <path id="cover" d="M10 71Q42 65 74 78Q96 66 136 70L130 96Q98 95 77 105Q74 107 70 105Q45 96 16 97Z"/>
+    <path id="pages" d="M16 63Q44 57 74 71Q102 58 130 62L125 86Q96 84 74 96Q44 85 21 88Z"/>
+    <path id="bookmark" d="M99 87l-1 21 7-5 6 3 1-21z"/>
+    <path id="sleep" d="M117 24l8-2-5 10 8-2M133 12l12-3-7 16 12-3"/>
+  </defs>
+  <!-- A white keyline preserves the silhouette on dark paper. -->
+  <g stroke="#fff" stroke-width="9">
+    <use href="#cat"/><use href="#cover"/><use href="#pages"/><use href="#bookmark"/>
+  </g>
+  <g stroke="#1c1d20" stroke-width="4.5">
+    <use href="#cat" fill="#1c1d20"/>
+    <use href="#cover" fill="#78d9b0"/>
+    <use href="#pages" fill="#fff"/>
+    <path d="M74 73v21M28 81q19-1 35 5M84 85q14-5.5 32-5.5" stroke-width="3"/>
+    <use href="#bookmark" fill="#78d9b0" stroke-width="3.5"/>
+    <path transform="translate(0 -2.5)" d="M32 72c-5-8 0-16 10-16s15 13 7 19c-6 4-14 3-17-3zm60-3c-1-8 4-13 12-13 12 0 15 18 3 20q-13 3-15-7Z" fill="#1c1d20"/>
+  </g>
+  <g class="zz">
+    <use href="#sleep" stroke="#fff" stroke-width="8"/>
+    <use href="#sleep" stroke="#1c1d20" stroke-width="4"/>
+  </g>
+  <g stroke="white" stroke-width="4">
+    <path d="M43 47q5 7 12 1m23 0q7 6 12-1"/>
+    <path d="M61 55q3 4 6 0 3 4 6 0" stroke-width="3.2"/>
+    <path d="M39 69v-4m6 4v-4m55 2v-4m6 4v-4" stroke-width="2.8"/>
+  </g>
+  <path d="M34 28l9 6-11 5zm65-1-8 7 10 4z" fill="#fff"/>
+</svg>

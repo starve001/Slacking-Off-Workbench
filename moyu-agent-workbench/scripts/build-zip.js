@@ -4,7 +4,7 @@
  * 零依赖 zip 打包（zlib deflate + CRC32，手写 local header / central directory）。
  * 产物：dist/moyu-agent-workbench-v<version>.zip，内含
  *   moyu-agent-workbench/（运行文件）+ SKILL.md（仓库根）+ start.bat/start.sh + README
- * 排除：runs/、*.local.json、data/timetable.json、dist/、node_modules/、test/、eval/。
+ * 排除：runs/、*.local.json、data/timetable.json、dist/、node_modules/、test/、顶层 eval/。lib/eval/ 是服务启动依赖，必须保留。
  * 用法：node scripts/build-zip.js [输出路径]
  */
 
@@ -33,10 +33,11 @@ function crc32(buf) {
 }
 
 // ---- 收集文件 ----
-const EXCLUDE_DIRS = new Set(['runs', 'dist', 'dist-desktop', 'node_modules', 'test', 'eval', '.git']);
+const EXCLUDE_DIRS = new Set(['runs', 'dist', 'dist-desktop', 'node_modules', 'test', 'screenshots', '__pycache__', '.git']);
 function excluded(rel) {
   const parts = rel.split('/');
-  if (parts.some((p) => EXCLUDE_DIRS.has(p))) return true;
+  if (parts[0] === 'eval') return true;
+  if (parts.some((p) => EXCLUDE_DIRS.has(p) || p.startsWith('.tmp-') || p.startsWith('.env'))) return true;
   if (/\.local\.json(\..*)?$/.test(rel)) return true;
   if (rel === 'data/timetable.json' || rel.startsWith('data/timetable.json.')) return true;
   if (/\.(log|png)$/.test(rel)) return true;
@@ -46,13 +47,14 @@ function collect(dir, prefix, out) {
   for (const name of fs.readdirSync(dir).sort()) {
     const full = path.join(dir, name);
     const rel = prefix ? `${prefix}/${name}` : name;
+    if (excluded(rel)) continue;
     const st = fs.lstatSync(full);
-    if (st.isDirectory()) { if (!EXCLUDE_DIRS.has(name)) collect(full, rel, out); }
-    else if (st.isFile() && !excluded(rel)) out.push({ full, rel });
+    if (st.isDirectory()) collect(full, rel, out);
+    else if (st.isFile()) out.push({ full, rel });
   }
 }
 
-const START_BAT = '@echo off\r\nchcp 65001 >nul\r\ncd /d %~dp0moyu-agent-workbench\r\nwhere node >nul 2>nul || (echo 需要 Node.js 18+，请先安装 https://nodejs.org & pause & exit /b 1)\r\nset MOYU_OPEN=1\r\nnode server.js\r\npause\r\n';
+const START_BAT = '@echo off\r\nchcp 65001 >nul\r\ncd /d "%~dp0moyu-agent-workbench" || exit /b 1\r\nwhere node >nul 2>nul || (echo 需要 Node.js 18+，请先安装 https://nodejs.org & pause & exit /b 1)\r\nset MOYU_OPEN=1\r\nnode server.js\r\npause\r\n';
 const START_SH = '#!/bin/sh\ncd "$(dirname "$0")/moyu-agent-workbench" || exit 1\ncommand -v node >/dev/null || { echo "需要 Node.js 18+，请先安装 https://nodejs.org"; exit 1; }\nMOYU_OPEN=1 node server.js\n';
 
 function buildZip(entries) {
@@ -116,8 +118,10 @@ function main() {
     name: `moyu-agent-workbench/${f.rel}`,
     data: fs.readFileSync(f.full),
   }));
-  const rootSkill = path.join(REPO, 'SKILL.md');
-  if (fs.existsSync(rootSkill)) entries.push({ name: 'SKILL.md', data: fs.readFileSync(rootSkill) });
+  for (const name of ['SKILL.md', 'LICENSE', 'ATTRIBUTION.md', 'CHANGELOG.md']) {
+    const file = path.join(REPO, name);
+    if (fs.existsSync(file)) entries.push({ name, data: fs.readFileSync(file) });
+  }
   entries.push({ name: 'start.bat', data: Buffer.from(START_BAT, 'utf8') });
   entries.push({ name: 'start.sh', data: Buffer.from(START_SH, 'utf8'), mode: 0o100755 });
   entries.push({
@@ -126,7 +130,8 @@ function main() {
       `摸鱼 Agent 工作台 v${pkg.version}\n\n`
       + '运行：Windows 双击 start.bat；macOS/Linux 执行 ./start.sh（需 Node.js 18+）。\n'
       + '浏览器打开 http://127.0.0.1:3080 。数据保存在 moyu-agent-workbench/runs 与 data 目录。\n'
-      + '免安装版另有 Windows exe（双击即运行，数据在 exe 同目录）。\n', 'utf8'),
+      + '默认本地模拟，使用预设回复。点右上角的模型名进行设置。\n'
+      + '按 Enter 或点发送后，需要再次确认。Ctrl/⌘ + K 搜索会话，Alt + N 新建会话。\n', 'utf8'),
   });
   const out = process.argv[2]
     ? path.resolve(process.argv[2])

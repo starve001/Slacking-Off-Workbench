@@ -791,8 +791,13 @@ function handleApi(req, res, url) {
       return runRec ? send(res, 200, runRec) : send(res, 404, { error: 'run not found' });
     }
     if (!action && method === 'DELETE') {
-      const ok = agent.deleteRun(runId);
-      return ok ? send(res, 200, { deleted: true }) : send(res, 404, { error: 'run not found or invalid id' });
+      try {
+        const ok = agent.deleteRun(runId);
+        return ok ? send(res, 200, { deleted: true }) : send(res, 404, { error: 'run not found or invalid id' });
+      } catch (e) {
+        if (e.code === 'RUN_BUSY') return send(res, 409, { error: e.message, code: e.code });
+        throw e;
+      }
     }
     if (action === 'state' && method === 'GET') {
       const state = agent.getRunState(runId);

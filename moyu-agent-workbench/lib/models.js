@@ -9,6 +9,8 @@
  * 安全：api_key 只从环境变量读取名字（profile 里存 ref/env），绝不落盘、绝不进日志。
  */
 
+const { mockLoopTurn } = require('./mock-loop');
+
 const PRESETS = {
   mock: {
     label: '本地模拟（离线，不消耗 key）',
@@ -17,7 +19,7 @@ const PRESETS = {
     note: '用于验证 agent loop 与工具链，不调用真实模型。',
   },
   hy4: {
-    label: '腾讯混元 Hy4 / 混元（当前对话同源模型）',
+    label: '腾讯混元 Hy4 / 混元',
     baseUrl: 'https://api.hunyuan.cloud.tencent.com/v1',
     model: 'hunyuan-turbo',
     env: 'HUNYUAN_API_KEY',
@@ -148,7 +150,7 @@ function makeProvider({ preset, baseUrl, model, apiKey }) {
   const key = apiKey || '';
 
   if (preset === 'mock' || !url) {
-    return { id: 'mock', label: p.label, model: name || 'mock-echo', mock: true, chat: mockChat, listPresets };
+    return { id: 'mock', label: PRESETS.mock.label, model: PRESETS.mock.model, mock: true, chat: mockChat, listPresets };
   }
 
   async function chat(messages, { temperature = 0.7, timeoutMs = 15000, signal } = {}) {
@@ -213,46 +215,8 @@ async function mockChat(messages, opts = {}) {
   if (/通用 agent loop/.test(sys)) {
     const goalMsg = messages.find((m) => m.role === 'user' && /^目标：/.test(m.content || ''));
     const goal = goalMsg ? goalMsg.content.replace(/^目标：/, '') : last;
-    const observations = messages.filter((m) => m.role === 'user' && /^observation/.test(m.content || ''));
-    const lastObs = observations.length ? observations[observations.length - 1].content : '';
-    const out = (obj) => ({ content: JSON.stringify(obj), model: 'mock-echo', usage: { total_tokens: 0 } });
-    const isExpert = /专家角色/.test(sys);
-    if (isExpert) {
-      if (!observations.length) {
-        return out({ thought: '专家先看工作区现状', action: { tool: 'fs.list', args: { path: '.' } } });
-      }
-      return out({ thought: '专家汇总', final: { answer: `专家结论：已查看工作区并完成子任务「${goal.slice(0, 60)}」。依据：${lastObs.slice(0, 200)}` } });
-    }
-    if (/专家|委派|researcher/.test(goal)) {
-      if (!observations.length) {
-        return out({ thought: '委派给调研专家', action: { tool: 'expert.researcher', args: { task: goal } } });
-      }
-      return out({ thought: '汇总专家结果', final: { answer: `已委派专家完成：${lastObs.slice(0, 300)}` } });
-    }
-    if (/skill|技能/i.test(goal)) {
-      if (!observations.length) {
-        return out({ thought: '先列出可用 skill', action: { tool: 'skill.list', args: {} } });
-      }
-      if (observations.length === 1) {
-        const m = lastObs.match(/"name":"([a-z0-9_-]+)"/);
-        const name = m ? m[1] : 'jupyter-lab-report';
-        return out({ thought: '加载 skill 指令', action: { tool: 'skill.' + name, args: { task: goal } } });
-      }
-      return out({ thought: '已加载 skill', final: { answer: `已加载 skill 指令并确认资源清单，下一步按指令执行。依据：${lastObs.slice(0, 200)}` } });
-    }
-    if (/写|创建文件|write/i.test(goal)) {
-      if (!observations.length) {
-        return out({
-          thought: '写入演示文件（需审批）',
-          action: { tool: 'fs.write', args: { path: 'agent-loop-demo.txt', content: '由通用 agent loop 写入。\n目标：' + goal + '\n' } },
-        });
-      }
-      return out({ thought: '写入完成', final: { answer: `已写入 agent-loop-demo.txt。依据：${lastObs.slice(0, 200)}` } });
-    }
-    if (!observations.length) {
-      return out({ thought: '先看工作区结构', action: { tool: 'fs.list', args: { path: '.' } } });
-    }
-    return out({ thought: '汇总', final: { answer: `已查看工作区并完成目标「${goal.slice(0, 60)}」。依据：${lastObs.slice(0, 300)}` } });
+    const turn = mockLoopTurn(goal, last, sys.includes('\n专家角色：'));
+    return { content: JSON.stringify(turn), model: PRESETS.mock.model, usage: { total_tokens: 0 } };
   }
   // 规划型调用（planner）：返回与默认安全链等价的结构化计划
   if (/planner|规划器/.test(sys)) {

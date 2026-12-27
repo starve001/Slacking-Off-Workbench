@@ -8,7 +8,7 @@
 - ✅ **学习通课程**：本地课程/作业管理（待交/逾期/24h 内统计、状态与分数、JSON 导入导出）；不登录、不抓取、不代交
 - ✅ **找羊毛**：只读巡查好价/羊毛/AI 额度（V2EX 优惠信息官方 API、爱Q生活网公开列表、什么值得买全部好价），关注关键词命中优先、新鲜度过滤、同款去重、价值打分排序；不登录、不下单、不领券
 - ✅ **课程表**：周视图、单双周、当前/下节课、冲突检测、连续空闲窗口、ICS 日历导入导出、今日摘要与上课提醒（纯本地，不登录教务系统）
-- ✅ 可替换大模型：9 个预设（腾讯混元 Hy4/智谱/硅基流动/火山方舟/通义/DeepSeek/Kimi/自定义/mock），均 OpenAI 兼容
+- ✅ 可替换大模型：10 个预设（腾讯混元 Hy4/智谱/硅基流动/火山方舟/通义/DeepSeek/Kimi/Ollama/自定义/mock）
 - ✅ **通用 Agent 模式**：ReAct 工具循环（`fs.list/read/search/write/edit`、`shell.run`、`web.fetch`、**`browser.*` 浏览器自动化**）+ skill 注册表（仓库根与 `skills/` 下的 SKILL.md）+ 专家子 agent（researcher/coder/reviewer/writer/math-modeler，白名单强制、深度上限 2）；副作用步逐个审批，批准后断点续跑
 - ✅ jev 场景闭环：决策→起草→排序→fill-only 填入→审计，含工具契约、动作级审批、安全重试、异步 run/resume、planner/verifier/预算/低置信升级/长期记忆（agent framework v3）
 - ✅ 真实桌面模式：剪贴板读写（Windows），读对方消息 → 写回复到剪贴板，fill-only
@@ -77,7 +77,7 @@ npm start
 
 自定义端口：`MOYU_PORT=3081 node server.js`
 
-运行回归测试（零依赖，Node 内置 test runner，含单测 + HTTP 集成测试共 212 项）：
+运行回归测试（零依赖，Node 内置 test runner，含单测和 HTTP 集成测试）：
 
 ```bash
 npm test
@@ -88,19 +88,26 @@ npm run eval   # 任务级 eval（14 例，mock 离线跑完整 run；不进 npm
 
 ## 页面
 
+- **发送**：点快捷任务只会填入草稿，「接入大模型」只打开模型设置。按一次 `Enter` 或点击发送按钮即可提交，`Shift + Enter` 换行。创建失败时保留输入，不会自动重试。
+- **会话**：`Ctrl + K`（macOS `⌘ + K`）按任务标题预览或编号搜索，`Alt + N` 新建会话。切换会话只停止观察，已提交的任务仍在后台运行，打开历史可以继续查看、批准或取消。关闭页面不会保存未发送的草稿。
+- **本地模拟**：默认由内置的 `mock-echo` 按规则回复，不是大模型。问候、身份问题和未识别的请求不会触发工具。可试「查看工作区」「有哪些可用技能」或「写一个演示文件」。工具会在本机实际执行，写文件需确认。
+- **模型**：点击聊天页左上角的「本地模拟」、首页「接入大模型」或消息下方「切换模型」。自定义服务需填写模型 ID 与接口地址。点击「应用」生效，取消不会更改当前选择。模型配置只在当前页面生效，刷新恢复本地模拟；主题、模式、专家和技能偏好单独保存在浏览器中。
+- **工具**：点输入框左下角的「＋ 工具」选择专家、预载技能或打开高级选项，右下角切换运行模式。点击回复下方的复制图标可复制正文；展开「运行详情」可查看任务编号、工具步骤和执行记录。
+- **导航**：左上角可收起或展开侧栏。「工具箱」可单独折叠，任意工具页可通过「返回对话」回到原会话。侧栏底部「工作台设置」里可查看环境档案、系统体检、版块方案和开源选型。右上角可切换浅色与深色。
+
 | 页面 | 内容 |
 |---|---|
-| 总览 | 三版块卡片、架构四层图、迭代路线表 |
+| 新会话 | 任务输入框与快捷示例，切换模式后示例随之变化 |
 | **学习通课程** | 汇总卡（待交/逾期/24h/平均得分率）、课程与作业增删改、标记已交/录入分数、JSON 导入导出、示例数据；只打开官方链接，提交本人操作 |
 | **找羊毛** | 关注关键词（localStorage 保存）、类型筛选（全部/羊毛/AI额度/好价）、来源状态与失败提示、价值分卡片、打开原帖；只读巡查，不下单不领券 |
-| **课程表** | 七周日视图（节次 × 星期）、单双周过滤、当前/下节课、连续空闲窗口、课程增删改、学期设置、JSON/ICS 导入、导出日历、上课提醒、独立自检 |
-| 刷课 / jev / 毕设竞赛 | 各版块六项 + 与模板复用关系 + GitHub 选型表 |
+| **课程表** | 七天周视图（节次 × 星期）、单双周过滤、当前/下节课、连续空闲窗口、课程增删改、学期设置、JSON/ICS 导入、导出日历、上课提醒、独立自检 |
+| 刷课 / 作业 / 毕设竞赛 | 各版块六项 + 与模板复用关系 + GitHub 选型表 |
 | 会话 / 计划 | 选版块 → 生成模拟命令链 → 审批门禁（gate）演示 |
 | **通用 Agent（默认界面）** | 打开即 Agent 对话：输入框工具栏切换模式（通用 Agent / 回复工作流）、选专家、预载 skill；每步以可折叠步骤卡呈现思考/参数/观察，最终答案突出显示；副作用步弹批准卡（动作 + 参数 + digest）批准后续跑；模式/专家/skill 选择持久化；窄屏侧栏可折叠 |
-| 工具箱 | 左侧下方分组：课程表 / 刷课 / 作业 / 毕设竞赛 / 找羊毛 / 学习通课程，功能不变 |
-| **真实桌面模式** | 输入框「高级」里勾选剪贴板桥接：先复制对方消息 → 点发送 → 工具读剪贴板 → 决策起草 → **回复写入剪贴板**，用户自行粘贴；不自动发送 |
-| 开源选型 | 全部候选项目，可按关键词过滤 |
-| 环境档案 | 查看/编辑本地档案 `data/profile.local.json`（gitignored）（保存时后端强制脱敏清洗） |
+| 工具箱 | 侧栏分组：课程表 / 刷课 / 作业 / 毕设竞赛 / 找羊毛 / 学习通课程，功能不变 |
+| **真实桌面模式** | 切到「回复工作流」，在「＋ 工具 → 高级选项」里勾选剪贴板桥接：先复制对方消息 → 点发送 → 工具读剪贴板 → 决策起草 → **回复写入剪贴板**，用户自行粘贴；不自动发送 |
+| 开源选型 | 查看各版块的候选项目与角色 |
+| 环境档案 | 查看本地档案 `data/profile.local.json`（gitignored）（保存时后端强制脱敏清洗） |
 | 体检 | 模拟 `doctor`，检测 `REPLACE-*` 占位档案并判 DEGRADED |
 
 ## API
@@ -113,9 +120,9 @@ npm run eval   # 任务级 eval（14 例，mock 离线跑完整 run；不进 npm
 | GET/PUT | `/api/profile` | 读取 / 写回脱敏档案 |
 | POST | `/api/plan` | `{sectionId, task}` → 模拟计划与审批 gate |
 | GET | `/api/models` `/api/tools` | 模型预设（含 key 就绪状态）/ 工具注册表 |
-| DELETE | `/api/agent/runs/:id` `/api/agent/runs` | 删除单条 / 清空全部会话 |
+| DELETE | `/api/agent/runs/:id` `/api/agent/runs` | 删除单条 / 清空历史（保留运行中的任务）。单删排队中或正在执行的任务返回 `409 RUN_BUSY`，应先取消并等待终态 |
 | POST | `/api/agent/run` | `{preset, task, approvalToken, mode?, goal?, expert?, skills?, planner?, memory?, remember?, budget?, ...}` → 同步兼容入口，落盘轨迹 |
-| POST | `/api/agent/runs` | 异步创建 run，202 返回状态；进度走 state 轮询或 SSE |
+| POST | `/api/agent/runs` | 异步创建 run，202 返回状态；进度走 state 轮询或 SSE。前端在后台标签和工具页暂停轮询，待批时降低频率 |
 | GET | `/api/agent/runs/:id/state` / `/events` | 状态机快照 / SSE 事件流（回放 trace + 增量） |
 | POST | `/api/agent/runs/:id/resume` / `/cancel` | 批准待批动作后从拦截步续跑 / 取消运行 |
 | POST | `/api/agent/approval` | `{actions:[{step,tool,args}]}` 或旧 `{steps,task,realMode}` → 一次性 token，绑定动作 digest |
@@ -124,7 +131,7 @@ npm run eval   # 任务级 eval（14 例，mock 离线跑完整 run；不进 npm
 | GET | `/api/agent/tools` | 全部工具契约（jev+工作区+skill+专家统一注册表） |
 | GET | `/api/agent/experts` | 专家注册表（白名单/是否需审批/配置错误） |
 | GET | `/api/agent/skills` | skill 注册表（名称/描述/资源/扫描来源） |
-| GET | `/api/agent/runs` `/api/agent/runs/:id` | 历史运行 / 单次轨迹 |
+| GET | `/api/agent/runs` `/api/agent/runs/:id` | 按开始时间倒序的历史摘要 / 单次轨迹 |
 | GET | `/api/projects/search?q=` | 全部开源选型，可过滤 |
 | GET | `/api/timetable/meta` | 星期/节次/周次语法/边界说明 |
 | GET | `/api/timetable?week=` | 指定周视图 + 今日 + 冲突 + 空闲窗口（`?at=` 可注入时钟） |
@@ -182,7 +189,7 @@ npm run eval   # 任务级 eval（14 例，mock 离线跑完整 run；不进 npm
 前端只选预设，key 在服务端设置（前端传的 apiKey 会被忽略）：
 
 ```bash
-export HUNYUAN_API_KEY=你的key   # 腾讯混元 Hy4 / 混元（当前对话同源模型）
+export HUNYUAN_API_KEY=你的key   # 腾讯混元 Hy4 / 混元
 export ZHIPU_API_KEY=你的key     # 智谱 glm-4-flash 永久免费
 # 或 SILICONFLOW_API_KEY / ARK_API_KEY / DASHSCOPE_API_KEY / DEEPSEEK_API_KEY / MOONSHOT_API_KEY
 node server.js
@@ -212,7 +219,7 @@ node server.js
 - **预算**：`budget:{maxSteps, maxDurationMs, maxModelCalls}`，引擎包装 `provider.chat` 计数（planner/decider/draft/修复全计入；anyjev 不走 chat 不计数），超限 `failed` + `BUDGET_EXCEEDED`，`record.usage` 记录 stepsExecuted/modelCalls/repairAttempts/durationMs。
 - **结构化输出修复**（`lib/structured.js`）：decider/draft/planner 解析失败时把错误与原文片段回喂模型修复一次，仍失败报错/转人工；mock provider 不触发。`repairAttempts` 进 decision 与 usage。
 - **低置信升级**：决策 `confidence` 低于阈值（默认 0.5，`confidenceThreshold` 可配，0 关闭）标记 `needsHuman`，后续副作用步强制 gate 再次确认——初始 run 携带的批准不算复核，resume 批准该动作 digest 后才续跑。规则层高危检测与模型结果取更保守者（danger 取大、任一 ask_human 即 ask_human）。
-- **长期记忆**（`lib/memory.js`）：`runs/memory.json`（gitignored、0600、原子写），条目 `{kind: preference|fact|lesson, text, tags, uses, lastUsedAt}`，容量上限（默认 500）+ TTL（默认 180 天）清理。`memory:true` 时按任务/标签关键词检索 top-k 注入 planner 与 draft 上下文；`remember:true` 时终态沉淀一条脱敏 lesson（只含状态/意图/错误码，不含原文）。前端输入框「高级」面板内有记忆面板（列表/添加/删除）与 planner/记忆开关。API：`GET/POST/DELETE /api/agent/memory[/:id]`。
+- **长期记忆**（`lib/memory.js`）：`runs/memory.json`（gitignored、0600、原子写），条目 `{kind: preference|fact|lesson, text, tags, uses, lastUsedAt}`，容量上限（默认 500）+ TTL（默认 180 天）清理。`memory:true` 时按任务/标签关键词检索 top-k 注入 planner 与 draft 上下文；`remember:true` 时终态沉淀一条脱敏 lesson（只含状态/意图/错误码，不含原文）。前端输入框「＋ 工具 → 高级选项」面板内有记忆面板（列表/添加/删除）与 planner/记忆开关。API：`GET/POST/DELETE /api/agent/memory[/:id]`。
 - **任务级 eval**（`eval/cases.json` + `eval/run.js`）：14 例（正常草稿、高危转人工、低置信升级、工具失败不降级、审批 digest 不符、预算超限、planner 非法/正常、记忆注入、结构化修复、loop 基础/skill/专家/写 gate 续跑），mock/fake provider 离线跑完整 run 并断言，`npm run eval` 输出通过率；不进 `npm test`，CI 可单独加一步。
 
 ### 通用 Agent（loop / skill / 专家 / 工作区工具）
@@ -262,7 +269,7 @@ node server.js
   # 另开终端：MOYU_DECIDER_BACKEND=anyjev node ../server.js
   ```
   服务不可用时**失败转人工、绝不静默降级为 mock**（mock 高危判断靠关键词会漏判）。模型 id `Qwen/Qwen3-8B` 为能力余量选择，作者自报的 0.730 分数属 1.7B、本项目不引用其背书。
-- **U2 两道询问门禁**：生成前询问（前端发送按钮两段式确认："发送"→"确认生成？"，4 秒超时复位）+ 完成后询问（fill-only，回复只填入输入框、用户手动决定发送）。`lib/agent.js` 提供 `askHooks.beforeGenerate` / `afterGenerate` 服务端钩子，未采用则草稿作废、禁止填入，全程写 trace。
+- **回复工作流（U2）**：聊天框直接提交任务，不再重复确认生成。回复只填入输入框，由用户决定是否对外发送（fill-only）。`lib/agent.js` 提供 `askHooks.beforeGenerate` / `afterGenerate` 服务端钩子，未采用则草稿作废、禁止填入，全程写 trace。
 - P0 阶段测试 10 项（全项目最终 **128 项**全绿；测试用独立 runs 目录隔离，不污染真实数据）。
 
 ## P1：刷课执行台（OCS 能力底座）

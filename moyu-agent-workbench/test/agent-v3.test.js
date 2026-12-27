@@ -295,7 +295,10 @@ test('memory: 增删查、关键词检索、touch、校验与落盘权限', () =
   const a = memoryStore.add({ kind: 'preference', text: '回复尽量简短，不要用表情包', tags: ['回复'] });
   const b = memoryStore.add({ kind: 'fact', text: '周五下午有课，别约饭', tags: ['课程'] });
   assert.equal(memoryStore.list().length, 2);
-  assert.equal(fs.statSync(path.join(RUNS, 'memory.json')).mode & 0o777, 0o600);
+  // Windows 的 stat.mode 不表示 ACL；仅 POSIX 断言权限位。
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(RUNS, 'memory.json')).mode & 0o777, 0o600);
+  }
 
   const hits = memoryStore.search('周末约饭，回复简短一点');
   assert.equal(hits[0].id, a.id);

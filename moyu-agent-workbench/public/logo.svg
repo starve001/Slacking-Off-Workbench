@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" stroke-linecap="round" stroke-linejoin="round">
+  <title>摸鱼 Agent</title>
+  <path fill="#1b1c1e" stroke="#fff" stroke-width="2.2" d="M4 20 6 6Q6 3 9 5L15 9Q20 8 25 9L31 5Q34 3 34 6L36 20L39 21 36 33Q28 33 20 37Q12 33 4 33L1 21Z"/>
+  <path fill="none" stroke="#fff" stroke-width="2.5" d="M10 16q3 3.8 6 0m8 0q3 3.8 6 0"/>
+  <path fill="#7ee2ba" d="M4 23q9 0 15 4v7q-6-3-13-3zm32 0q-9 0-15 4v7q6-3 13-3z"/>
+  <path fill="none" stroke="#fff" stroke-width="2" d="M5 23q8 0 14 4m2 0q6-4 14-4"/>
+</svg>

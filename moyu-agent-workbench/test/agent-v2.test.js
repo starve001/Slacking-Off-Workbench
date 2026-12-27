@@ -179,7 +179,10 @@ test('脱敏: trace 落盘 drafts/filled 脱敏，返回值完整，终态 state
   const state = JSON.parse(fs.readFileSync(path.join(RUNS, 'redact-v2.state.json'), 'utf8'));
   assert.equal(state.ctx.snapshot, null);
   assert.equal(state.ctx.drafts, null);
-  assert.equal(fs.statSync(path.join(RUNS, 'redact-v2.state.json')).mode & 0o777, 0o600);
+  // Windows 的 stat.mode 不表示 ACL；仅 POSIX 断言权限位。
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(RUNS, 'redact-v2.state.json')).mode & 0o777, 0o600);
+  }
 });
 
 // ---------- 阶段二：异步状态机 + resume ----------

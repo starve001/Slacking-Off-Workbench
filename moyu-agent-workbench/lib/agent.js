@@ -1118,24 +1118,33 @@ function startRun(provider, opts = {}) {
   const entry = { controller: null, listeners: new Set(), promise: null, lastRecord: null, state };
   active.set(state.runId, entry);
   persistState(state);
-  entry.promise = new Promise((resolve) => {
-    setImmediate(async () => {
-      try { resolve(await execute(state, provider, opts)); }
-      catch (e) {
-        state.error = { message: e.message, code: e.code || 'RUN_FAILED', step: e.step || null };
-        state.status = 'failed';
-        state.finishedAt = new Date().toISOString();
-        resolve(finish(state, entry));
-      } finally {
-        entry.promise = null;
-        if (!entry.listeners.size && TERMINAL.has(state.status)) {
-          // 保留 lastRecord 供前端取完整结果；无监听且终态后延迟清理注册表。
-          setTimeout(() => { if (!entry.listeners.size) active.delete(state.runId); }, 60_000).unref?.();
-        }
-      }
-    });
-  });
+  scheduleRun(entry, provider, opts);
   return publicState(state, entry);
+}
+
+// 首次运行与续跑共用生命周期。定时清理只针对本次注册，不能误删重用同一 ID 的任务。
+function releaseLater(entry) {
+  const { runId } = entry.state;
+  setTimeout(() => {
+    if (active.get(runId) === entry && !entry.listeners.size && !entry.promise) active.delete(runId);
+  }, 60_000).unref?.();
+}
+
+function scheduleRun(entry, provider, opts) {
+  const { state } = entry;
+  entry.promise = new Promise((resolve) => setImmediate(resolve))
+    // 用户可能在 setImmediate 前取消排队中的任务，不能再将其改回 running。
+    .then(() => state.status === 'cancelled' ? state.result : execute(state, provider, opts))
+    .catch((e) => {
+      state.error = { message: e.message, code: e.code || 'RUN_FAILED', step: e.step || null };
+      state.status = 'failed';
+      state.finishedAt = new Date().toISOString();
+      return finish(state, entry);
+    })
+    .finally(() => {
+      entry.promise = null;
+      if (TERMINAL.has(state.status)) releaseLater(entry);
+    });
 }
 
 /** 从 gate 拦截处恢复：不重跑已完成步。provider 由调用方按 providerSpec 重建。 */
@@ -1156,18 +1165,10 @@ function resumeRun(provider, runId, opts = {}) {
   active.set(runId, entry);
   state.status = 'queued';
   state.pendingAction = null;
+  entry.lastRecord = null;
+  state.result = null;
   persistState(state);
-  entry.promise = new Promise((resolve) => {
-    setImmediate(async () => {
-      try { resolve(await execute(state, provider, { ...opts, isResume: true })); }
-      catch (e) {
-        state.error = { message: e.message, code: e.code || 'RUN_FAILED', step: e.step || null };
-        state.status = 'failed';
-        state.finishedAt = new Date().toISOString();
-        resolve(finish(state, entry));
-      } finally { entry.promise = null; }
-    });
-  });
+  scheduleRun(entry, provider, { ...opts, isResume: true });
   return publicState(state, entry);
 }
 
@@ -1212,7 +1213,7 @@ function cancelRun(runId) {
     state.trace.push({ ts: new Date().toISOString(), step: 0, event: 'cancelled' });
     const record = buildRecord(state);
     state.result = record;
-    if (entry) { entry.lastRecord = record; entry.state = state; }
+    if (entry) { entry.lastRecord = record; entry.state = state; releaseLater(entry); }
     writeJsonAtomic(traceFile(runId), redactRecord(record));
     persistState(state);
     emit(runId, { type: 'status', state: publicState(state, entry) });
@@ -1229,20 +1230,32 @@ async function whenSettled(runId) {
   return (entry && entry.lastRecord) || state.result || buildRecord(state);
 }
 
+/** 一次扫描按 run 去重。state 优先，只有历史格式或 state 损坏才读 trace。
+ * 列表沿用公开状态的 taskPreview，不传上下文、待批参数或完整执行轨迹。 */
 function listRuns() {
   ensureRuns();
-  const byId = new Map();
-  for (const f of fs.readdirSync(RUNS).filter((x) => x.endsWith('.trace.json'))) {
-    const id = f.replace(/\.trace\.json$/, '');
-    const j = readJson(path.join(RUNS, f));
-    if (j) byId.set(id, { runId: j.runId, status: j.status, task: j.task, provider: j.provider, ts: j.trace?.[0]?.ts });
-    else byId.set(id, { file: f, status: 'corrupt' });
+  const files = new Set(fs.readdirSync(RUNS));
+  const ids = new Set();
+  for (const file of files) {
+    const match = /^([A-Za-z0-9_-]{1,64})\.(?:state|trace)\.json$/.exec(file);
+    if (match) ids.add(match[1]);
   }
-  // 异步 run 在 trace 落盘前也要出现在列表里；状态文件为准。
-  for (const s of listRunStates()) {
-    if (s.runId) byId.set(s.runId, { runId: s.runId, status: s.status, task: s.task, provider: s.provider, ts: s.startedAt });
+  const runs = [];
+  for (const id of ids) {
+    const hasState = files.has(id + '.state.json');
+    const state = hasState && getRunState(id);
+    if (state && state.runId === id) {
+      runs.push({ runId: id, status: state.status, task: state.task, provider: state.provider, ts: state.startedAt });
+      continue;
+    }
+    const rec = files.has(id + '.trace.json') && readJson(traceFile(id));
+    if (rec && rec.runId === id) {
+      runs.push({ runId: id, status: rec.status, task: rec.task, provider: rec.provider, ts: rec.trace?.[0]?.ts });
+    } else {
+      runs.push({ file: id + (hasState ? '.state.json' : '.trace.json'), status: 'corrupt' });
+    }
   }
-  return [...byId.values()].reverse();
+  return runs.sort((a, b) => (Date.parse(b.ts) || 0) - (Date.parse(a.ts) || 0));
 }
 
 function getRun(runId) {
@@ -1278,7 +1291,7 @@ function pruneRuns() {
   for (const [id, v] of ordered) {
     if (keepIds.has(id)) continue;
     const entry = active.get(id);
-    if (entry && entry.promise) continue;
+    if (entry?.promise || entry?.controller) continue;
     for (const f of v.files) { try { fs.unlinkSync(path.join(RUNS, f)); removed++; } catch (_) {} }
     active.delete(id);
   }
@@ -1288,7 +1301,8 @@ function pruneRuns() {
 function deleteRun(runId) {
   if (!validRunId(runId)) return false;
   const entry = active.get(runId);
-  if (entry && entry.controller) entry.controller.abort();
+  // 正在执行的写入仍可能产生新文件；要求先取消并等到终态，避免删除后记录重现。
+  if (entry?.promise || entry?.controller) throw new AgentError('请先取消运行，结束后再删除', 'RUN_BUSY');
   let removed = 0;
   for (const suffix of ['.trace.json', '.audit.json', '.state.json']) {
     const f = path.join(RUNS, runId + suffix);
@@ -1305,8 +1319,9 @@ function clearRuns() {
     if (/^[A-Za-z0-9_-]+\.(trace|audit|state)\.json$/.test(f)) {
       const id = f.replace(/\.(trace|audit|state)\.json$/, '');
       const entry = active.get(id);
-      if (entry && entry.promise) continue;
+      if (entry?.promise || entry?.controller) continue;
       fs.unlinkSync(path.join(RUNS, f)); n++;
+      active.delete(id);
     }
   }
   return n;
