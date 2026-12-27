@@ -190,6 +190,14 @@
       "title": "结构化输出修复一次后成功"
     },
     {
+      "id": "loop-greeting",
+      "title": "模拟问候直接回复，不访问工作区",
+      "scenario": "mock",
+      "task": "你好",
+      "opts": { "mode": "loop", "goal": "你好" },
+      "expect": { "status": "done", "answerIncludes": "你好", "loopTools": [] }
+    },
+    {
       "id": "loop-basic",
       "title": "通用 loop 多轮工具后 final",
       "scenario": "mock",

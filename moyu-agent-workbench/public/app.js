@@ -5,8 +5,10 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+const icon = (id) => `<svg class="icon" aria-hidden="true"><use href="/icons.svg#${esc(id)}"/></svg>`;
+
 const state = {
-  models: [], runs: [], currentRun: null, drawer: null, busy: false,
+  models: [], model: { preset: 'mock' }, runs: [], currentRun: null, drawer: null, busy: false,
   activeSection: 'chat',
   detailCache: {},
   planBusy: false,
@@ -26,12 +28,12 @@ const state = {
  * 「回复建议」是对话内的回复工作流模式，不再是独立版块入口。
  */
 const NAV_SECTIONS = [
-  { id: 'timetable', name: '课程表', icon: '▦', hint: '周视图' },
-  { id: 'course_auto', name: '刷课', icon: '▶', hint: '工作台' },
-  { id: 'homework', name: '作业版块', icon: '▤', hint: '母版工作台' },
-  { id: 'project_lab', name: '毕设 / 竞赛', icon: '∑', hint: '工作台' },
-  { id: 'deals', name: '找羊毛', icon: '¥', hint: '只读巡查' },
-  { id: 'chaoxing', name: '学习通课程', icon: '✎', hint: '本地管理' },
+  { id: 'timetable', name: '课程表' },
+  { id: 'course_auto', name: '刷课' },
+  { id: 'homework', name: '作业' },
+  { id: 'project_lab', name: '毕设 / 竞赛' },
+  { id: 'deals', name: '找羊毛' },
+  { id: 'chaoxing', name: '学习通课程' },
 ];
 
 /** 拥有方案工作台、没有对话功能的版块 id。 */
@@ -59,7 +61,7 @@ function renderNav() {
   nav.innerHTML = '';
   NAV_SECTIONS.forEach((s) => {
     const item = el('button', 'nav-item' + (state.activeSection === s.id ? ' active' : ''));
-    item.innerHTML = `<span class="nav-ico">${esc(s.icon)}</span><span class="nav-name">${esc(s.name)}</span><span class="nav-hint">${esc(s.hint)}</span>`;
+    item.innerHTML = `${icon(s.id)}<span>${esc(s.name)}</span>`;
     item.title = `打开工具箱「${s.name}」`;
     item.setAttribute('aria-label', `打开${s.name}`);
     if (state.activeSection === s.id) item.setAttribute('aria-current', 'page');
@@ -92,6 +94,11 @@ async function switchSection(id) {
   state.activeSection = id;
   if (sectionFromHash() !== id) history.replaceState(null, '', '#' + id);
   renderNav();
+  renderRuns();
+  $('#chat-title').hidden = id !== 'chat';
+  $('#model-toggle').hidden = id !== 'chat';
+  $('#back-chat').hidden = id === 'chat';
+  refreshMonitors();
 
   const isWorkbench = WORKBENCH_IDS.includes(id);
   const isTimetable = id === 'timetable';
@@ -353,7 +360,7 @@ function renderWorkbench(s) {
 
   wb.innerHTML = `
     <div class="wb-head">
-      <div class="wb-icon">${esc(s.icon || meta.icon || '▦')}</div>
+      <div class="wb-icon">${icon(s.id)}</div>
       <div class="wb-titles">
         <div class="wb-name">${esc(s.name || meta.name || s.id)} <span class="badge">${esc(s.priority || '')}</span> <span class="badge${statusCls}">${esc(s.status || '')}</span></div>
         <div class="wb-sub">方案工作台 · 核心目标 / 典型场景 / 所需能力 / 输入输出 / GitHub 选型 / 执行计划演示</div>
@@ -452,7 +459,7 @@ async function generatePlan() {
 // ---------- 课程表（P4） ----------
 // 独立周视图：不套"方案工作台"外壳，因为这是真实可用功能，不是方案卡片。
 // 数据全部来自 /api/timetable，前端不保存课表副本（单一事实源）。
-const TT = { data: null, reminder: { started: false } };
+const TT = { data: null, request: 0, reminder: { started: false } };
 const TT_WEEKDAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 const TT_WEEK_MAX = 30;
 const TT_REMIND_KEY = 'moyu_tt_remind';
@@ -479,7 +486,7 @@ async function refreshTodayLine() {
 
 /** 上课提醒：仅在用户显式开启且已授权通知时生效；本地判断，不上传任何数据。 */
 async function ttTickReminders() {
-  if (localStorage.getItem(TT_REMIND_KEY) !== '1') return;
+  try { if (localStorage.getItem(TT_REMIND_KEY) !== '1') return; } catch (_) { return; }
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   let d;
   try { d = await get('/api/timetable/digest'); } catch (_) { return; }
@@ -488,6 +495,7 @@ async function ttTickReminders() {
   if (!n || n.dayOffset !== 0 || n.startsInMin == null) return;
   let sent = [];
   try { sent = JSON.parse(localStorage.getItem(TT_SENT_KEY) || '[]'); } catch (_) { sent = []; }
+  if (!Array.isArray(sent)) sent = [];
   if (!Array.isArray(sent)) sent = [];
   for (const th of [10, 1]) {
     // 轮询 60s，留 2 分钟窗口，避免定时器节流导致错过
@@ -534,13 +542,17 @@ function ttIso(d) {
 async function renderTimetable({ week } = {}) {
   const box = $('#timetable-view');
   if (!box) return;
+  const request = ++TT.request;
   if (week !== undefined) state.ttWeek = week;
   const q = new URLSearchParams();
   if (state.ttWeek) q.set('week', String(state.ttWeek));
   box.innerHTML = '<div class="wb-loading muted">加载课表…</div>';
   try {
-    TT.data = await get('/api/timetable' + (q.toString() ? '?' + q.toString() : ''));
+    const data = await get('/api/timetable' + (q.toString() ? '?' + q.toString() : ''));
+    if (request !== TT.request) return;
+    TT.data = data;
   } catch (e) {
+    if (request !== TT.request) return;
     box.innerHTML = `<div class="warnbox" style="margin:24px">课表加载失败：${esc(e.message)}</div>`;
     return;
   }
@@ -1055,7 +1067,6 @@ function bindTimetable(v) {
   };
 }
 
-
 // ---------- 界面偏好（模式 / 专家 / Skill 持久化，旧数据容错） ----------
 const UI_PREFS_KEY = 'moyu.ui.prefs.v1';
 function loadUiPrefs() {
@@ -1079,85 +1090,209 @@ function saveUiPrefs() {
   } catch (_) {}
 }
 
-/** 欢迎区（与 index.html 首屏一致，单点维护文案）。 */
-function welcomeHtml() {
-  return `<div class="welcome" id="welcome">
-    <div class="welcome-logo" aria-hidden="true">M</div>
-    <h1>有什么可以帮你？</h1>
-    <p>我是通用 Agent，可以调用<b>工具、Skill 与专家子 agent</b> 完成任务；读文件与搜索直接执行，<b>写文件与运行命令会先请你批准</b>。</p>
-    <div class="examples">
-      <button class="example" type="button" data-text="读一下 README，总结这个项目的结构和主要功能">读一下 README 总结项目结构</button>
-      <button class="example" type="button" data-expert="math-modeler" data-text="用 math-modeler 专家拆解一道数学建模题：先给建模思路、变量定义和求解步骤">用 math-modeler 专家拆解一道建模题</button>
-      <button class="example" type="button" data-skill="jupyter-lab-report" data-text="加载 jupyter-lab-report skill，帮我规划一份实验报告的结构与步骤">加载 jupyter-lab-report skill 规划实验报告</button>
-    </div>
-  </div>`;
+// 新会话与首屏共用一套控件，选择示例只填入草稿，不启动任务。
+const EXAMPLES = {
+  mock: [
+    { icon: 'folder', title: '查看工作区', caption: '列出根目录中的文件和文件夹', text: '查看工作区' },
+    { icon: 'skill', title: '可用技能', caption: '看看工作台有哪些技能', text: '有哪些可用技能？' },
+    { icon: 'spark', title: '接入大模型', caption: '从本地模拟切换到真实模型', settings: true },
+  ],
+  loop: [
+    { icon: 'code', title: '读懂项目', caption: '从 README 梳理项目结构', text: '读一下 README，总结这个项目的主要功能、目录结构和启动方法。' },
+    { icon: 'chart', title: '数学建模', caption: '拆解问题，梳理求解思路', expert: 'math-modeler', text: '请帮我拆解下面这道数学建模题，列出假设、变量和求解步骤：\n' },
+    { icon: 'report', title: '实验报告', caption: '规划实验流程和报告大纲', skill: 'jupyter-lab-report', text: '使用 jupyter-lab-report 技能，根据下面的实验要求，规划实验步骤和报告大纲：\n' },
+  ],
+  workflow: [
+    { icon: 'timetable', title: '约时间', caption: '回复小组会议邀请', text: '明天下午三点能一起讨论项目分工吗？' },
+    { icon: 'chat', title: '日常沟通', caption: '回应同学的邀约', text: '周末要不要一起去图书馆复习？' },
+    { icon: 'report', title: '进度反馈', caption: '回复项目进度询问', text: '上次讨论的实验结果整理好了吗？' },
+  ],
+};
+function renderExamples(mode) {
+  const box = $('#examples');
+  box.replaceChildren();
+  const examples = mode === 'loop' && state.model.preset === 'mock' ? EXAMPLES.mock : EXAMPLES[mode];
+  for (const example of examples) {
+    const b = el('button', 'example', `${icon(example.icon)}${esc(example.title)}`);
+    b.type = 'button';
+    b.title = example.caption;
+    b.setAttribute('aria-description', example.caption);
+    if (example.settings) b.setAttribute('aria-haspopup', 'dialog');
+    b.onclick = () => {
+      if (example.settings) return $('#model-toggle').click();
+      const input = $('#input');
+      if (example.expert) {
+        const sel = $('#agent-expert');
+        if ([...sel.options].some((o) => o.value === example.expert)) sel.value = example.expert;
+      }
+      if (example.skill) {
+        const skill = $$('.agent-skill').find((c) => c.value === example.skill);
+        if (skill) skill.checked = true;
+      }
+      syncChoices();
+      input.value = example.text;
+      input.dispatchEvent(new Event('input'));
+      input.focus();
+    };
+    box.appendChild(b);
+  }
 }
-function bindExamples() {
-  $$('.example').forEach((b) => b.onclick = () => {
-    setMode('loop');
-    if (b.dataset.expert) {
-      const sel = $('#agent-expert');
-      if (sel && [...sel.options].some((o) => o.value === b.dataset.expert)) sel.value = b.dataset.expert;
-    }
-    if (b.dataset.skill) {
-      const box = $$('.agent-skill').find((c) => c.value === b.dataset.skill);
-      if (box) { box.checked = true; syncSkillChips(); }
-    }
-    saveUiPrefs();
-    $('#input').value = b.dataset.text;
-    $('#input').focus();
-  });
+const EXPERT_LABELS = { researcher: '调研', coder: '编码', reviewer: '审查', writer: '写作', 'math-modeler': '建模' };
+function expertLabel(id) {
+  return Object.hasOwn(EXPERT_LABELS, id) ? EXPERT_LABELS[id] : id;
 }
-
-/** 模式切换：分段控件 + 输入区文案；专家/Skill 仅通用 Agent 可用。 */
-function setMode(mode) {
-  const m = mode === 'workflow' ? 'workflow' : 'loop';
-  const hidden = $('#agent-mode'); if (hidden) hidden.value = m;
-  $$('.seg-btn').forEach((b) => {
-    const on = b.dataset.mode === m;
-    b.classList.toggle('active', on);
-    b.setAttribute('aria-pressed', String(on));
-  });
-  applyModeChrome();
+function syncChoices(save = true) {
+  const expert = $('#agent-expert').value;
+  $('#expert-name').textContent = expertLabel(expert) || '默认';
+  $('#expert-control').classList.toggle('active', Boolean(expert));
+  let n = 0;
+  for (const c of $$('.agent-skill')) {
+    c.closest('.skill-chip').classList.toggle('selected', c.checked);
+    if (c.checked) n++;
+  }
+  $('#skills-count').textContent = String(n);
+  $('#skills-count').hidden = !n;
+  $('#skills-menu').classList.toggle('active', n > 0);
+  syncToolSummary();
+  if (save) saveUiPrefs();
+}
+// 收起工具菜单后仍提示当前启用的专家、技能或高级选项。
+function syncToolSummary() {
+  const badges = [];
+  if ($('#agent-mode').value === 'loop') {
+    if ($('#agent-expert').value) badges.push($('#expert-name').textContent);
+    if (!$('#skills-count').hidden) badges.push(`${$('#skills-count').textContent} 项技能`);
+  }
+  if ($('#advanced-toggle').classList.contains('active')) badges.push('高级');
+  const text = badges.join(' · ');
+  $('#choice-summary').textContent = text;
+  const trigger = $('.tool-trigger');
+  trigger.title = text ? '已启用：' + text : '专家、技能与高级选项';
+  trigger.setAttribute('aria-label', '工具与高级选项' + (text ? '，已启用：' + text : ''));
 }
 function applyModeChrome() {
-  const loop = $('#agent-mode')?.value !== 'workflow';
-  const input = $('#input');
-  if (input && !$('#real-mode')?.checked) {
-    input.placeholder = loop
-      ? '描述一个任务…（Enter 发送，Shift+Enter 换行）'
-      : '粘贴对方消息，我来判断风险并起草回复…（Enter 发送）';
-  }
-  const disclaimer = $('#disclaimer');
-  if (disclaimer && !$('#real-mode')?.checked) {
-    disclaimer.textContent = loop
-      ? '通用 Agent · 写文件与运行命令需逐个批准 · 批准绑定具体动作'
-      : '回复工作流 · 只填入输入框、不自动发送 · 高危内容转人工';
-  }
-  const expert = $('#agent-expert'); if (expert) expert.disabled = !loop;
-  const skillsMenu = $('#skills-menu'); if (skillsMenu) skillsMenu.classList.toggle('disabled', !loop);
-  const autoWrap = $('#auto-approve-wrap'); if (autoWrap) autoWrap.hidden = loop;
-}
-function syncSkillChips() {
-  let n = 0;
-  $$('.agent-skill').forEach((c) => {
-    c.closest('.skill-chip')?.classList.toggle('selected', c.checked);
-    if (c.checked) n++;
-  });
-  const badge = $('#skills-count');
-  if (badge) { badge.textContent = String(n); badge.hidden = n === 0; }
+  const mode = $('#agent-mode').value;
+  const loop = mode === 'loop';
+  const real = $('#real-mode');
+  if (loop) real.checked = false;
+  $('#clipboard-control').hidden = $('#opt-planner').closest('label').hidden = loop;
+  $('#advanced-toggle').classList.toggle('active', !!$('#advanced-panel label:not([hidden]) input:checked'));
+  $('#clipboard-hint').hidden = !real.checked;
+  $('#mode-name').textContent = loop ? '通用 Agent' : '回复工作流';
+  $('#expert-control').hidden = $('#skills-menu').hidden = !loop;
+  $('#auto-approve-wrap').hidden = loop;
+  $('#input').placeholder = real.checked ? '请先复制对方消息，此处可留空…'
+    : loop ? '问点什么，或粘贴一段内容…' : '粘贴对方的消息，起草回复…';
+  $('#disclaimer').textContent = real.checked ? '将读取并写回剪贴板，不会自动发送'
+    : loop ? '写入文件和运行命令前，都会先请你确认' : '只起草回复，不自动发送。高风险内容交由你处理';
+  syncToolSummary();
+  renderExamples(mode);
 }
 
-// ---------- 窄屏侧栏 ----------
+// 桌面可折叠，手机用遮罩；隐藏的侧栏和被遮罩的页面不参与键盘导航。
+const mobile = window.matchMedia('(max-width: 860px)');
+function syncSidebar() {
+  const visible = mobile.matches ? document.body.classList.contains('sidebar-open')
+    : !document.body.classList.contains('sidebar-collapsed');
+  $('#sidebar-toggle').setAttribute('aria-expanded', String(visible));
+  $('#sidebar').inert = !visible;
+  $('.stage').inert = mobile.matches && visible;
+  $('#scrim').hidden = !(mobile.matches && visible);
+}
 function openSidebar() {
-  document.body.classList.add('sidebar-open');
-  $('#scrim').hidden = false;
-  $('#sidebar-toggle')?.setAttribute('aria-expanded', 'true');
+  if (mobile.matches) document.body.classList.add('sidebar-open');
+  else document.body.classList.remove('sidebar-collapsed');
+  syncSidebar();
+  $('#sidebar-close').focus();
 }
 function closeSidebar() {
+  const wasOpen = document.body.classList.contains('sidebar-open');
   document.body.classList.remove('sidebar-open');
-  const scrim = $('#scrim'); if (scrim) scrim.hidden = true;
-  $('#sidebar-toggle')?.setAttribute('aria-expanded', 'false');
+  syncSidebar();
+  if (wasOpen && mobile.matches) $('#sidebar-toggle').focus();
+}
+function setTheme(dark) {
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const toggle = $('#theme-toggle');
+  toggle.title = dark ? '切换至浅色' : '切换至深色';
+  toggle.setAttribute('aria-label', toggle.title);
+}
+
+// 模型选择与编辑分开：对话框内取消不影响发送，覆盖值不会串到其他服务。
+const modelOverrides = new Map();
+function modelLabel(m) {
+  if (m.id === 'mock') return '本地模拟';
+  if (m.id === 'custom') return '自定义模型';
+  if (m.local) return '本地 Ollama';
+  return m.label.split('（')[0];
+}
+function updateModelFields() {
+  const m = state.models.find((item) => item.id === $('#model-select').value);
+  if (!m) return;
+  const custom = m.id === 'custom';
+  const input = $('#model-id');
+  const base = $('#base-url');
+  $('#model-field').hidden = m.id === 'mock';
+  $('#url-field').hidden = !custom;
+  base.disabled = !custom;
+  base.required = custom;
+  input.required = custom;
+  base.value = modelOverrides.get(m.id)?.baseUrl || '';
+  input.value = modelOverrides.get(m.id)?.model || '';
+  const local = state.localModels || [];
+  input.placeholder = custom ? '填写服务端的模型 ID' : (m.local && local.length ? local[0] : m.model);
+  $('#model-options').replaceChildren(...(m.local ? local : [m.model, ...m.alt]).filter(Boolean).map((name) => new Option(name, name)));
+  let hint = m.keyReady ? '已配置服务端密钥。任务将发送到所选模型服务。' : `服务端未设置 ${m.env}，请配置后重启工作台。`;
+  if (m.id === 'mock') {
+    const ready = state.models.filter((item) => item.keyReady && item.env && item.id !== 'custom');
+    const next = local.length ? `已检测到本机模型 ${local[0]}，选择「本地 Ollama」即可使用。`
+      : ready.length ? `已配置密钥：${ready.map(modelLabel).join('、')}。请在上方选择模型服务。`
+        : state.localHint ? '未检测到可用的 Ollama 模型或已配置密钥的内置云服务。请先启动本地模型，或在上方选择服务查看配置方法。'
+          : '在上方选择模型服务可查看配置方法。';
+    hint = '本地模拟按预设规则回复，不调用大模型。' + next;
+  } else if (custom) hint = '请填写兼容接口的模型 ID 和地址，不要在地址中填写密钥。';
+  else if (m.local) hint = state.localHint || '正在检查本机 Ollama…';
+  $('#model-hint').textContent = hint;
+}
+function bindModels() {
+  const panel = $('#model-panel');
+  const select = $('#model-select');
+  select.replaceChildren(...state.models.map((m) => new Option(m.id === 'mock'
+    ? '本地模拟（预设回复）'
+    : modelLabel(m) + (m.id !== 'custom' && !m.keyReady ? ' · 未配置密钥' : ''), m.id)));
+  select.onchange = updateModelFields;
+  $('#model-toggle').onclick = () => {
+    select.value = state.model.preset;
+    updateModelFields();
+    panel.showModal();
+  };
+  $('#model-form').onsubmit = (event) => {
+    event.preventDefault();
+    const m = state.models.find((item) => item.id === select.value);
+    const model = $('#model-id').value.trim() || (m.local ? state.localModels?.[0] : undefined);
+    const baseUrl = m.id === 'custom' ? $('#base-url').value.trim() : undefined;
+    if (m.id === 'custom' && !model) { $('#model-id').focus(); return; }
+    state.model = { preset: m.id, baseUrl, model };
+    modelOverrides.set(m.id, state.model);
+    $('#mode-pill').textContent = modelLabel(m);
+    $('#model-toggle').dataset.kind = m.id === 'mock' ? 'mock' : m.local ? 'local' : 'live';
+    $('#model-toggle').title = m.id === 'mock' ? '本地预设回复，未调用大模型 · 点击切换模型'
+      : `${modelLabel(m)} · ${model || m.model} · 点击配置`;
+    renderExamples($('#agent-mode').value);
+    panel.close();
+  };
+  // 本地探测慢或失败都不阻塞首屏，也不会覆盖正在编辑的输入框。
+  get('/api/models/local').then((local) => {
+    state.localModels = (local.models || []).map((m) => m.name);
+    state.localHint = local.available
+      ? (state.localModels.length ? `已安装：${state.localModels.join('、')}` : 'Ollama 已运行，尚未安装模型。')
+      : '未检测到 Ollama，请先在本机启动服务。';
+  }).catch(() => { state.localHint = '无法检测本地模型，请检查 Ollama 服务。'; }).finally(() => {
+    if (!panel.open || !['mock', 'ollama'].includes(select.value)) return;
+    const draft = $('#model-id').value;
+    updateModelFields();
+    $('#model-id').value = draft;
+  });
 }
 
 // ---------- Loop 步骤卡 / 批准卡 ----------
@@ -1180,159 +1315,302 @@ function stepCardHtml(st) {
   </details>`;
 }
 function approvalCardHtml(pa) {
-  const args = argsSummary(pa.args);
+  const args = pa.args && Object.keys(pa.args).length ? JSON.stringify(pa.args, null, 2) : '';
   return `<div class="approval-head"><span class="approval-badge">需要批准</span><span class="approval-tool">${esc(pa.tool)}</span></div>
     ${pa.desc ? `<div class="approval-desc">${esc(pa.desc)}</div>` : ''}
-    ${args ? `<div class="approval-args"><code>${esc(args)}</code></div>` : ''}
+    ${args ? `<div class="approval-args"><pre>${esc(args)}</pre></div>` : ''}
     <div class="approval-meta">步骤 ${esc(pa.step)} · 动作指纹 digest ${esc(String(pa.digest || '').slice(0, 12))}… · 参数变更后批准自动失效</div>`;
 }
 
-// ---------- 会话列表 ----------
-async function loadRuns() {
-  state.runs = await get('/api/agent/runs');
-  const box = $('#session-list'); box.innerHTML = '';
-  if (!state.runs.length) { box.appendChild(el('div', 'side-empty', '暂无会话，发一条消息开始')); return; }
-  state.runs.forEach((r) => {
-    const item = el('div', 'session-item' + (state.currentRun === r.runId && state.activeSection === 'chat' ? ' active' : ''));
-    item.innerHTML = `<div class="t">${esc((r.task || '(空任务)').slice(0, 22))}</div><span class="s">${esc(r.status === 'done' ? '完成' : r.status === 'awaiting_approval' ? '待批' : '异常')}</span><button class="del-run" title="删除此会话" data-id="${esc(r.runId)}">×</button>`;
-    item.title = r.runId;
-    item.onclick = (e) => { if (e.target.closest('.del-run')) return; openRun(r.runId); };
-    const delBtn = item.querySelector('.del-run');
-    delBtn.onclick = async (e) => {
-      e.stopPropagation();
-      // 两段式确认：不依赖 confirm/alert（预览面板常禁用原生弹窗）
-      if (delBtn.dataset.confirm !== '1') {
-        delBtn.dataset.confirm = '1';
-        delBtn.textContent = '?';
-        delBtn.classList.add('confirming');
-        setTimeout(() => { if (delBtn.dataset.confirm === '1') { delBtn.dataset.confirm = ''; delBtn.textContent = '×'; delBtn.classList.remove('confirming'); } }, 3000);
-        return;
-      }
-      try {
-        await api('/api/agent/runs/' + encodeURIComponent(r.runId), { method: 'DELETE' });
-        if (state.currentRun === r.runId) { state.currentRun = null; $('#chat-title').textContent = '新会话'; }
-        await loadRuns();
-      } catch (err) { delBtn.textContent = '!'; delBtn.title = '删除失败：' + err.message; }
-    };
-    box.appendChild(item);
-  });
+// ---------- 会话列表与任务观察 ----------
+const RUN_STATUS_LABEL = {
+  queued: '排队中', running: '运行中', awaiting_approval: '待批准',
+  done: '完成', failed: '失败', cancelled: '已取消', corrupt: '记录损坏',
+};
+const TERMINAL = new Set(['done', 'failed', 'cancelled']);
+let runListVersion = 0;
+let chatScope = new AbortController();
+const monitors = new Set();
+function resetChat() {
+  chatScope.abort();
+  chatScope = new AbortController();
+  monitors.clear();
+  state.currentRun = null;
+  $('#chat-title').textContent = '';
+  $('#messages').replaceChildren();
+  $('#chat-view').classList.add('empty');
+  $('#send-error').hidden = true;
+  renderRuns();
 }
-
-async function openRun(runId) {
-  if (state.activeSection !== 'chat') switchSection('chat');
-  const st = await get('/api/agent/runs/' + encodeURIComponent(runId) + '/state').catch(() => null);
-  const r = st?.result || await get('/api/agent/runs/' + encodeURIComponent(runId)).catch(() => null);
-  if (!r && !st) return;
-  state.currentRun = runId;
-  $('#chat-title').textContent = ((st?.task || r?.task) || '会话').slice(0, 24);
-  const m = $('#messages'); m.innerHTML = '';
-  addUserMessage(st?.task || r.task, false);
-  if (st && !['done', 'failed', 'cancelled'].includes(st.status)) {
-    const wrap = addRunPlaceholder(runId);
-    watchRun(runId, wrap);
-  } else if (r) {
-    addAgentMessage(r, false);
-  }
+function newChat() {
+  resetChat();
+  switchSection('chat');
+  closeSidebar();
+  $('#input').value = '';
+  $('#input').dispatchEvent(new Event('input'));
+  $('#input').focus();
   loadRuns();
 }
-
-/** 异步 run 占位气泡：步骤卡进度、取消、待批动作批准续跑。 */
-function addRunPlaceholder(runId) {
-  const m = $('#messages');
-  $('#welcome')?.remove();
-  const wrap = el('div', 'msg agent');
-  wrap.innerHTML = `<div class="bubble"><div class="label">摸鱼 Agent · ${esc(runId)}</div><div class="run-status"><span class="spinner" aria-hidden="true"></span><span class="run-progress">排队中…</span></div><div class="run-steps"></div><div class="run-actions"></div></div>`;
-  m.appendChild(wrap); scrollBottom();
-  return wrap;
+function confirmAgain(btn, label) {
+  if (btn.classList.contains('confirming')) {
+    btn.resetConfirmation();
+    return true;
+  }
+  const original = [...btn.childNodes];
+  const title = btn.title;
+  btn.classList.add('confirming');
+  btn.textContent = label;
+  btn.title = '再次点击确认';
+  btn.resetConfirmation = () => {
+    clearTimeout(timer);
+    btn.classList.remove('confirming');
+    btn.replaceChildren(...original);
+    delete btn.resetConfirmation;
+    btn.title = title;
+  };
+  const timer = setTimeout(btn.resetConfirmation, 3000);
+  return false;
 }
-
-const RUN_STATUS_LABEL = {
-  queued: '排队中', running: '运行中', awaiting_approval: '等待批准',
-  done: '完成', failed: '失败', cancelled: '已取消',
-};
-async function watchRun(runId, wrap) {
-  const progress = wrap.querySelector('.run-progress');
-  const stepsBox = wrap.querySelector('.run-steps');
-  const actions = wrap.querySelector('.run-actions');
+async function loadRuns() {
+  const version = ++runListVersion;
+  try {
+    const list = await get('/api/agent/runs');
+    if (version !== runListVersion) return;
+    state.runs = list;
+    renderRuns();
+  } catch (error) {
+    if (version !== runListVersion) return;
+    const retry = el('button', 'side-empty', '会话加载失败，点击重试');
+    retry.title = error.message;
+    retry.onclick = loadRuns;
+    $('#session-list').replaceChildren(retry);
+  }
+}
+function renderRuns() {
+  const box = $('#session-list');
+  const query = $('#run-search').value.trim().toLowerCase();
+  const runs = state.runs.filter((r) => !query || `${r.task || ''} ${r.runId || ''}`.toLowerCase().includes(query));
+  $('#clear-runs').hidden = !state.runs.length || !!query;
+  box.replaceChildren();
+  if (!runs.length) {
+    box.appendChild(el('div', 'side-empty', query ? '没有匹配的会话' : '暂无历史会话'));
+    return;
+  }
+  for (const r of runs) {
+    if (!r.runId) { box.appendChild(el('div', 'muted small', '记录损坏，无法打开')); continue; }
+    const selected = state.currentRun === r.runId && state.activeSection === 'chat';
+    const item = el('div', 'session-item' + (selected ? ' active' : ''));
+    const open = el('button', 'session-open', `<span class="t">${esc(r.task || '未命名任务')}</span>`
+      + `<span class="s ${esc(r.status)}">${esc(r.status === 'done' ? '' : RUN_STATUS_LABEL[r.status] || r.status)}</span>`);
+    open.title = `${r.task || '未命名任务'} · ${RUN_STATUS_LABEL[r.status] || r.status} · ${r.runId}`;
+    if (selected) open.setAttribute('aria-current', 'true');
+    open.onclick = () => openRun(r.runId);
+    item.appendChild(open);
+    const delBtn = el('button', 'del-run', icon('trash'));
+    delBtn.disabled = r.status === 'queued' || r.status === 'running';
+    delBtn.title = delBtn.disabled ? '请先取消运行，结束后再删除' : '删除此会话';
+    delBtn.setAttribute('aria-label', `删除会话 ${r.task || r.runId}`);
+    delBtn.onclick = async () => {
+      if (!confirmAgain(delBtn, '？')) return;
+      delBtn.disabled = true;
+      try {
+        await api('/api/agent/runs/' + encodeURIComponent(r.runId), { method: 'DELETE' });
+        if (state.currentRun === r.runId) resetChat();
+        else {
+          for (const monitor of monitors) {
+            if (monitor.runId === r.runId) { monitor.stop(); monitors.delete(monitor); }
+          }
+          $$('.msg').filter((msg) => msg.dataset.runId === r.runId).forEach((msg) => msg.remove());
+        }
+        await loadRuns();
+      } catch (err) {
+        delBtn.disabled = false;
+        delBtn.textContent = '!';
+        delBtn.title = '删除失败：' + err.message;
+      }
+    };
+    item.appendChild(delBtn);
+    box.appendChild(item);
+  }
+}
+function openRun(runId) {
+  const selected = state.runs.find((run) => run.runId === runId);
+  resetChat();
+  if (state.activeSection !== 'chat') switchSection('chat');
+  closeSidebar();
+  showRun(runId, selected?.task || '历史会话');
+}
+function showRun(runId, task) {
+  state.currentRun = runId;
+  $('#chat-title').textContent = task.slice(0, 24);
+  $('#chat-view').classList.remove('empty');
+  addUserMessage(task, runId);
+  const wrap = el('div', 'msg agent');
+  wrap.dataset.runId = runId;
+  wrap.innerHTML = `<div class="bubble"><div class="label"><img src="/logo.svg" width="26" height="26" alt="" /><strong>摸鱼 Agent</strong></div><div class="run-status waiting"><span class="spinner" aria-hidden="true"></span><span class="run-progress">正在读取进度…</span></div><div class="run-steps"></div><div class="run-actions"></div></div>`;
+  $('#messages').appendChild(wrap);
+  scrollBottom();
+  renderRuns();
+  watchRun(runId, wrap);
+}
+function refreshMonitors() {
+  for (const monitor of monitors) monitor.refresh();
+}
+function watchRun(runId, wrap) {
+  const url = '/api/agent/runs/' + encodeURIComponent(runId);
+  const progress = $('.run-progress', wrap);
+  const status = $('.run-status', wrap);
+  const stepsBox = $('.run-steps', wrap);
+  const actions = $('.run-actions', wrap);
   let lastSig = '';
-  for (;;) {
-    let st;
-    try { st = await get('/api/agent/runs/' + encodeURIComponent(runId) + '/state'); }
-    catch (e) { progress.textContent = '状态读取失败：' + e.message; return null; }
-    if (['done', 'failed', 'cancelled'].includes(st.status)) {
-      const record = st.result || await get('/api/agent/runs/' + encodeURIComponent(runId)).catch(() => null);
-      wrap.remove();
-      if (record) addAgentMessage(record);
-      loadRuns();
-      return record;
-    }
-    // 签名不变不重渲染，避免折叠卡被轮询重置、按钮丢焦点。
-    // workflow gate 的 state 可能不带 pendingAction：从计划里推导下一个未完成的 gate 步。
-    const pending = st.pendingAction || (st.status === 'awaiting_approval'
-      ? (st.plan || []).filter((x) => x.gate && !(st.completedStepIds || []).includes(x.id))
-        .map((x) => ({ step: x.id, tool: x.tool, args: x.args, desc: x.desc, digest: x.digest }))[0]
-      : null);
-    const sig = [st.status, (st.loopSteps || []).length, pending?.digest || '',
-      (st.completedStepIds || []).join(',')].join('|');
-    if (sig !== lastSig) {
+  const monitor = new RunMonitor({
+    signal: chatScope.signal,
+    visible: () => !document.hidden && state.activeSection === 'chat' && wrap.isConnected,
+    async read(signal) {
+      let st;
+      try { st = await api(url + '/state', { signal }); }
+      catch (e) { if (e.status !== 404) throw e; }
+      // 旧版只有 trace；优先使用状态自带的结果，不重复读取完整记录。
+      if (!st || (TERMINAL.has(st.status) && !st.result)) {
+        const result = await api(url, { signal });
+        return { status: result.status, result };
+      }
+      return st;
+    },
+    render(st) {
+      if (TERMINAL.has(st.status)) {
+        const follow = nearBottom();
+        addAgentMessage(st.result, wrap);
+        if (follow) scrollBottom();
+        monitors.delete(monitor);
+        loadRuns();
+        return true;
+      }
+      // 没有服务端待批动作时（如强制转人工），不能从计划猜一个可批准的步骤。
+      const pending = st.pendingAction;
+      const sig = [st.status, st.loopSteps?.length, pending?.digest, (st.completedStepIds || []).join(',')].join('|');
+      if (sig === lastSig) return false;
       lastSig = sig;
-      const label = RUN_STATUS_LABEL[st.status] || st.status;
-      progress.textContent = st.mode === 'loop'
-        ? `${label} · 已执行 ${(st.loopSteps || []).length} 步`
-        : `${label} · 已完成步骤 ${(st.completedStepIds || []).join(',') || '无'}`;
-      stepsBox.innerHTML = (st.loopSteps || []).map(stepCardHtml).join('');
-      actions.innerHTML = '';
+      const follow = nearBottom();
+      status.classList.toggle('waiting', st.status !== 'awaiting_approval');
+      const count = st.mode === 'loop' ? st.loopSteps?.length : st.completedStepIds?.length;
+      progress.textContent = `${RUN_STATUS_LABEL[st.status] || st.status} · 已执行 ${count || 0} 步`;
+      const summary = state.runs.find((item) => item.runId === runId);
+      if (!summary) loadRuns();
+      else if (summary.status !== st.status) { summary.status = st.status; renderRuns(); }
+      for (const step of (st.loopSteps || []).slice(stepsBox.childElementCount)) {
+        stepsBox.insertAdjacentHTML('beforeend', stepCardHtml(step));
+      }
+      actions.replaceChildren();
+      if (st.status === 'awaiting_approval' && !pending) {
+        progress.textContent = '需人工处理';
+        actions.appendChild(el('div', 'warnbox', esc(st.error?.message || '当前没有可批准的动作。')));
+      }
       if (st.status === 'awaiting_approval' && pending) {
         const pa = pending;
-        const card = el('div', 'approval-card');
+        if (st.error?.message) actions.appendChild(el('div', 'warnbox', esc(st.error.message)));
+        const card = el('div', 'approval-card', approvalCardHtml(pa));
         card.setAttribute('role', 'alert');
-        card.innerHTML = approvalCardHtml(pa);
         const row = el('div', 'approval-actions');
         const approveBtn = el('button', 'btn', '批准此动作并续跑');
         approveBtn.setAttribute('aria-label', `批准 ${pa.tool} 并续跑`);
-        approveBtn.onclick = async () => {
-          approveBtn.disabled = true;
-          try {
-            const grant = await post('/api/agent/approval', { actions: [{ step: pa.step, tool: pa.tool, args: pa.args }] });
-            await post('/api/agent/runs/' + encodeURIComponent(runId) + '/resume', { approvalToken: grant.token });
-            lastSig = '';
-          } catch (e) { progress.textContent = '续跑失败：' + e.message; approveBtn.disabled = false; }
-        };
+        approveBtn.onclick = () => runAction(async () => {
+          const grant = await post('/api/agent/approval', { actions: [{ step: pa.step, tool: pa.tool, args: pa.args }] });
+          await post(url + '/resume', { approvalToken: grant.token });
+        });
         row.appendChild(approveBtn);
         card.appendChild(row);
         actions.appendChild(card);
       }
       const cancelBtn = el('button', 'btn ghost', '取消运行');
-      cancelBtn.setAttribute('aria-label', '取消本次运行');
-      cancelBtn.onclick = async () => {
-        cancelBtn.disabled = true;
-        try { await post('/api/agent/runs/' + encodeURIComponent(runId) + '/cancel', {}); } catch (_) {}
-      };
+      cancelBtn.onclick = () => runAction(() => post(url + '/cancel', {}));
       actions.appendChild(cancelBtn);
-      scrollBottom();
+      if (follow) scrollBottom();
+      return false;
+    },
+    onError(error) {
+      lastSig = '';
+      status.classList.remove('waiting');
+      progress.textContent = '状态读取失败：' + error.message;
+      const retry = el('button', 'btn ghost', '重新读取');
+      retry.onclick = () => monitor.refresh();
+      actions.replaceChildren(retry);
+    },
+  });
+  async function runAction(action) {
+    const buttons = $$('button', actions);
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      await action();
+      lastSig = '';
+      monitor.refresh();
+    } catch (e) {
+      progress.textContent = '操作失败：' + e.message;
+      buttons.forEach((b) => { b.disabled = false; });
     }
-    await new Promise((r) => setTimeout(r, 600));
   }
+  monitor.runId = runId;
+  monitors.add(monitor);
+  monitor.refresh();
 }
 
 // ---------- 消息渲染 ----------
-function addUserMessage(text, scroll = true) {
+function addUserMessage(text, runId) {
   const m = $('#messages');
   const wrap = el('div', 'msg user');
-  wrap.innerHTML = `<div class="avatar">你</div><div class="bubble">${esc(text)}</div>`;
-  m.appendChild(wrap); if (scroll) scrollBottom();
+  wrap.dataset.runId = runId;
+  wrap.setAttribute('aria-label', '你');
+  wrap.appendChild(el('div', 'bubble', esc(text)));
+  m.appendChild(wrap);
 }
-function addAgentMessage(r, scroll = true) {
-  const m = $('#messages');
-  $('#welcome')?.remove();
-  const wrap = el('div', 'msg agent');
-  const bubble = el('div', 'bubble');
-  // 透明度：降级时明确标注实际执行模式，避免把 mock 结果误认为 live
-  const modeTag = r.provider?.mode || 'mock';
-  const deciderTag = r.decider?.backend ? `决策:${r.decider.backend}` : '';
-  bubble.appendChild(el('div', 'label', `摸鱼 Agent · ${r.runId} · ${r.provider?.id || 'mock'} / ${r.provider?.model || ''} · ${modeTag}${deciderTag ? ' · ' + deciderTag : ''}`));
+function copyReplyButton(text) {
+  const button = el('button', 'copy-reply', icon('copy'));
+  button.type = 'button';
+  button.title = '复制回复';
+  button.setAttribute('aria-label', button.title);
+  const glyph = $('use', button);
+  const feedback = el('span', 'copy-feedback');
+  feedback.setAttribute('role', 'status');
+  button.appendChild(feedback);
+  let reset;
+  button.onclick = async () => {
+    clearTimeout(reset);
+    try {
+      await navigator.clipboard.writeText(text);
+      glyph.setAttribute('href', '/icons.svg#check');
+      feedback.textContent = '已复制';
+    } catch (_) {
+      feedback.textContent = '复制失败，请手动选择文字';
+    }
+    reset = setTimeout(() => {
+      glyph.setAttribute('href', '/icons.svg#copy');
+      feedback.textContent = '';
+    }, 1800);
+  };
+  return button;
+}
+function addAgentMessage(r, wrap) {
+  const answered = r.mode === 'loop' && r.status === 'done' && !r.redacted && !!r.answer;
+  const direct = answered && !r.loopSteps?.length;
+  const bubble = el('div', direct ? 'bubble direct-reply' : 'bubble');
+  // 使用这次运行记录的来源，不根据当前选择倒推历史回复的模型。
+  const mock = r.provider?.mode === 'mock' || r.provider?.id === 'mock';
+  const provider = state.models.find((m) => m.id === r.provider?.id);
+  const source = mock ? (direct ? '本地模拟 · 未调用大模型' : '本地模拟 · 预设回复')
+    : [provider ? modelLabel(provider) : r.provider?.id, r.provider?.model].filter(Boolean).join(' · ') || '来源未记录';
+  const deciderTag = r.mode !== 'loop' && r.decider?.backend ? ` · 决策：${r.decider.backend}` : '';
+  const label = el('div', 'label', '<img src="/logo.svg" width="26" height="26" alt="" /><strong>摸鱼 Agent</strong>');
+  const origin = el('span', 'reply-source');
+  origin.textContent = source + deciderTag;
+  label.appendChild(origin);
+  const runCode = el('span', 'run-code');
+  runCode.textContent = r.runId;
+  const trace = el('div', 'trace');
+  trace.appendChild(runCode);
+  bubble.appendChild(label);
+  if (r.redacted) bubble.appendChild(el('div', 'note', '这条历史记录已脱敏，仅保留任务预览和执行摘要。'));
 
-  if (r.error) {
+  if (r.error && r.status !== 'cancelled') {
     bubble.appendChild(el('div', 'warnbox', `执行异常：${esc(r.error.message)}`));
   }
 
@@ -1348,10 +1626,10 @@ function addAgentMessage(r, scroll = true) {
     bubble.appendChild(g);
   }
 
-  if (r.ranked?.length) {
+  if (!r.redacted && r.ranked?.length) {
     bubble.appendChild(el('div', '', '候选回复（已排序）：'));
     const box = el('div', 'drafts');
-    r.ranked.forEach((x, i) => box.appendChild(el('div', 'draft', `<span>${i + 1}. ${esc(x.text)}</span><span class="score">${x.score}</span>`)));
+    r.ranked.forEach((x, i) => box.appendChild(el('div', 'draft', `<span>${i + 1}. ${esc(x.text)}</span><span class="score">${esc(x.score)}</span>`)));
     bubble.appendChild(box);
   }
 
@@ -1359,93 +1637,118 @@ function addAgentMessage(r, scroll = true) {
     if (r.loopSteps?.length) {
       const box = el('div', 'run-steps');
       box.innerHTML = r.loopSteps.map(stepCardHtml).join('');
-      bubble.appendChild(box);
+      // 成功时先读答案，按需展开工具步骤；未完成和报错仍在正文展示。
+      (answered ? trace : bubble).appendChild(box);
     }
-    if (r.answer) bubble.appendChild(el('div', 'final-answer', esc(r.answer)));
+    if (!r.redacted && r.answer) bubble.appendChild(el('div', 'final-answer', esc(r.answer)));
   }
 
-  if (r.filled) bubble.appendChild(el('div', 'filled', `✓ 已填入输入框：「${esc(r.filled)}」— 未自动发送`));
+  if (!r.redacted && r.filled) bubble.appendChild(el('div', 'filled', `✓ 已填入输入框：「${esc(r.filled)}」— 未自动发送`));
   else if (r.decision?.best_action === 'ask_human') bubble.appendChild(el('div', 'warnbox', '⚠ 检测到高危内容，已升级人工处理，不填不发送。'));
 
-  const traceBtn = el('button', 'trace-btn', `▸ 执行轨迹（${r.trace?.length || 0} 步）`);
-  const trace = el('div', 'trace');
-  (r.trace || []).forEach((t) => trace.appendChild(el('div', 'trace-row', `<span class="n">${t.step}</span><span class="e">${esc(t.event)}</span><span>${esc(t.tool || t.reason || t.error || '')}</span>`)));
-  traceBtn.onclick = () => { trace.classList.toggle('open'); traceBtn.textContent = (trace.classList.contains('open') ? '▾' : '▸') + ` 执行轨迹（${r.trace?.length || 0} 步）`; };
-  bubble.appendChild(traceBtn); bubble.appendChild(trace);
-  bubble.appendChild(el('div', 'reply-note', r.mode === 'loop'
-    ? `状态 ${esc(r.status)} · 通用 Agent${r.expert ? ' · 专家 ' + esc(r.expert) : ''} · 副作用步经审批执行`
-    : `状态 ${esc(r.status)} · fill-only，发送权在你`));
+  const actions = el('div', 'reply-actions');
+  if (r.mode === 'loop' && !r.redacted && r.answer) actions.appendChild(copyReplyButton(r.answer));
+  if (mock && r.mode === 'loop') {
+    const change = el('button', 'change-model', `切换模型${icon('diagonal')}`);
+    change.type = 'button';
+    change.setAttribute('aria-haspopup', 'dialog');
+    change.onclick = () => $('#model-toggle').click();
+    actions.appendChild(change);
+  }
+  const traceTitle = r.loopSteps?.length ? `运行详情 · ${r.loopSteps.length} 步` : '运行详情';
+  const traceBtn = el('button', 'trace-btn', `${esc(traceTitle)}${icon('chevron')}`);
+  traceBtn.type = 'button';
+  traceBtn.setAttribute('aria-expanded', 'false');
+  if (mock) trace.appendChild(el('div', 'trace-row', '回复来源：本地预设规则（mock-echo）'));
+  (r.trace || []).forEach((t) => trace.appendChild(el('div', 'trace-row', `<span class="n">${esc(t.step)}</span><span class="e">${esc(t.event)}</span><span>${esc(t.tool || t.reason || t.error || '')}</span>`)));
+  traceBtn.onclick = () => {
+    const open = trace.classList.toggle('open');
+    traceBtn.setAttribute('aria-expanded', String(open));
+    if (open) trace.scrollIntoView({ block: 'nearest' });
+  };
+  actions.appendChild(traceBtn);
+  bubble.append(actions, trace);
+  if (!direct) {
+    const status = esc(RUN_STATUS_LABEL[r.status] || r.status);
+    const detail = r.mode === 'loop' ? '通用 Agent' + (r.expert ? ' · 专家 ' + esc(expertLabel(r.expert)) : '') : '仅填入，不自动发送';
+    (answered ? trace : bubble).appendChild(el('div', 'reply-note', `${status} · ${detail}`));
+  }
 
-  wrap.appendChild(bubble); m.appendChild(wrap); if (scroll) scrollBottom();
+  wrap.replaceChildren(bubble);
 }
 function scrollBottom() { const m = $('#messages'); m.scrollTop = m.scrollHeight; }
 
+function nearBottom() {
+  const m = $('#messages');
+  return m.scrollHeight - m.scrollTop - m.clientHeight < 90;
+}
+
 // ---------- 发送 ----------
-let sendArmed = false; let sendArmTimer = null;
-function disarmSend() {
-  sendArmed = false;
-  if (sendArmTimer) { clearTimeout(sendArmTimer); sendArmTimer = null; }
-  const b = $('#send'); if (b && !state.busy) b.textContent = '发送';
+function setSending(busy) {
+  state.busy = busy;
+  const button = $('#send');
+  button.disabled = busy;
+  button.setAttribute('aria-label', busy ? '提交中' : '发送');
+  $('#send-label').textContent = busy ? '提交中' : '';
+}
+function updateDraft() {
+  const input = $('#input');
+  input.style.height = 'auto';
+  if (input.scrollHeight > input.clientHeight) input.style.height = input.scrollHeight + 'px';
+  $('#send-error').hidden = true;
 }
 async function send() {
-  if (state.busy) return;
-  if (state.activeSection !== 'chat') switchSection('chat');
+  if (state.busy || state.activeSection !== 'chat') return;
   const input = $('#input');
-  const real = $('#real-mode').checked;
-  const text = input.value.trim() || (real ? '(从剪贴板读取对方消息)' : '');
-  if (!text) return;
-  // U2 生成前询问（始终生效）：首次点击进入确认态，二次点击才真正生成（与删除/清空的两段式一致）。
-  // 该门禁与"自动通过审批门禁"解耦——后者只影响 gate 步骤，不影响生成前确认。
-  if (!sendArmed) {
-    sendArmed = true;
-    $('#send').textContent = '确认生成？';
-    sendArmTimer = setTimeout(disarmSend, 4000);
-    return;
-  }
-  disarmSend();
-  state.busy = true; $('#send').disabled = true; $('#send').textContent = '运行中…';
-  addUserMessage(text);
-  input.value = '';
-
-  const preset = $('#model-select').value;
-  const approve = $('#auto-approve').checked;
-  const realMode = $('#real-mode').checked;
+  const modeOpts = agentModeOptions();
+  const realMode = modeOpts.mode === 'workflow' && $('#real-mode').checked;
+  const text = input.value.trim() || (realMode ? '(从剪贴板读取对方消息)' : '');
+  if (!text) { input.focus(); return; }
+  const approve = modeOpts.mode === 'workflow' && $('#auto-approve').checked;
+  const request = {
+    ...state.model, task: text, ...modeOpts,
+    goal: modeOpts.mode === 'loop' ? text : undefined,
+    realMode, planner: modeOpts.mode === 'workflow' && $('#opt-planner').checked,
+    memory: $('#opt-memory').checked, remember: $('#opt-remember').checked,
+  };
+  const { signal } = chatScope;
+  const original = input.value;
+  $('#send-error').hidden = true;
+  setSending(true);
   try {
-    // auto-approve 开启时先申请一次性审批凭证（绑定默认计划动作 digest）；
-    // 关闭时 gate 停在 awaiting_approval，可在气泡里批准具体动作续跑。
-    const modeOpts = agentModeOptions();
-    let approvalsPayload = {};
-    if (approve && modeOpts.mode !== 'loop') {
+    if (approve) {
       const grant = await post('/api/agent/approval', { steps: [3, 5], task: text, realMode });
-      approvalsPayload = { approvalToken: grant.token };
+      if (signal.aborted) return;
+      request.approvalToken = grant.token;
     }
-    const st = await post('/api/agent/runs', {
-      preset, task: text,
-      ...modeOpts,
-      goal: modeOpts.mode === 'loop' ? text : undefined,
-      model: $('#model-id').value.trim() || undefined,
-      baseUrl: preset === 'custom' ? ($('#base-url').value.trim() || undefined) : undefined,
-      realMode,
-      planner: $('#opt-planner')?.checked === true,
-      memory: $('#opt-memory')?.checked === true,
-      remember: $('#opt-remember')?.checked === true,
-      ...approvalsPayload,
-    });
-    state.currentRun = st.runId;
-    $('#chat-title').textContent = text.slice(0, 24);
-    const wrap = addRunPlaceholder(st.runId);
-    state.busy = false; $('#send').disabled = false; $('#send').textContent = '发送';
-    await watchRun(st.runId, wrap);
-  } finally { state.busy = false; $('#send').disabled = false; $('#send').textContent = '发送'; }
+    const st = await post('/api/agent/runs', request);
+    // 切换会话不撤销已提交的任务；只刷新历史，绝不覆盖新会话或新草稿。
+    if (signal.aborted) { loadRuns(); return; }
+    // 新任务比任何尚未完成的列表请求都新。
+    runListVersion++;
+    state.runs.unshift({ runId: st.runId, task: st.task, status: st.status });
+    showRun(st.runId, text);
+    if (input.value === original) { input.value = ''; updateDraft(); }
+  } catch (e) {
+    if (!signal.aborted) {
+      $('#send-error').textContent = e.status === 401
+        ? '页面已过期，消息未发送。请先复制草稿，再刷新页面重新发送。'
+        : '提交失败，草稿已保留：' + e.message;
+      $('#send-error').hidden = false;
+    }
+  } finally {
+    setSending(false);
+  }
 }
 
 // ---------- 抽屉 ----------
 async function openDrawer(kind) {
   state.drawer = kind;
-  $('#drawer').classList.add('open');
+  $('#drawer').showModal();
   const titles = { sections: '版块方案', projects: '开源选型', profile: '环境档案', health: '体检' };
   $('#drawer-title').textContent = titles[kind] || '';
-  const body = $('#drawer-body'); body.innerHTML = '<div class="muted">加载中…</div>';
+  const body = el('div', 'drawer-content', '<div class="muted">加载中…</div>');
+  $('#drawer-body').replaceChildren(body);
   try {
     if (kind === 'sections') await drawerSections(body);
     else if (kind === 'projects') await drawerProjects(body);
@@ -1453,7 +1756,6 @@ async function openDrawer(kind) {
     else if (kind === 'health') await drawerHealth(body);
   } catch (e) { body.innerHTML = `<div class="warnbox">${esc(e.message)}</div>`; }
 }
-function closeDrawer() { state.drawer = null; $('#drawer').classList.remove('open'); }
 
 function sectionDetailHtml(d) {
   return `<div class="t">${esc(d.name)} · 详情</div>
@@ -1493,7 +1795,7 @@ async function drawerProfile(body) {
   body.innerHTML = `<div class="note">凭据字段只存引用 ID / 环境变量名，保存时后端强制清洗明文。</div>
     <pre class="json" id="profile-json">${esc(JSON.stringify(p, null, 2))}</pre>
     <div style="display:flex;gap:6px;margin-top:8px"><button class="btn" id="profile-save">保存</button></div>`;
-  $('#profile-save').onclick = async () => {
+  $('#profile-save', body).onclick = async () => {
     try {
       const obj = JSON.parse($('#profile-json').textContent);
       const clean = await api('/api/profile', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
@@ -1555,7 +1857,7 @@ async function renderDeals() {
   const savedKeywords = (() => { try { return localStorage.getItem('moyu.deals.keywords') || ''; } catch (_) { return ''; } })();
   view.innerHTML = `
     <header class="wb-head">
-      <div class="wb-icon">¥</div>
+      <div class="wb-icon">${icon('deals')}</div>
       <div class="wb-titles">
         <div class="wb-name">找羊毛 <span class="badge ok">只读巡查</span></div>
         <div class="wb-sub">V2EX 优惠信息 · 爱Q生活网 · 什么值得买全部好价 —— 不登录、不下单、不领券，动手的是你自己</div>
@@ -1923,7 +2225,6 @@ async function renderChaoxing() {
   });
 }
 
-
 // ---------- 通用 agent 注册表（专家下拉 / skill 多选） ----------
 async function loadAgentRegistry() {
   const expertSel = $('#agent-expert');
@@ -1934,9 +2235,9 @@ async function loadAgentRegistry() {
     ]);
     const prefs = loadUiPrefs();
     if (expertSel) {
-      expertSel.innerHTML = '<option value="">主 agent</option>'
+      expertSel.innerHTML = '<option value="">默认（主 Agent）</option>'
         + (experts.experts || []).map((e) =>
-          `<option value="${esc(e.name)}" title="${esc(e.description)}">${esc(e.name)}</option>`).join('');
+          `<option value="${esc(e.name)}" title="${esc(e.description)}">${esc(expertLabel(e.name))}</option>`).join('');
       if (prefs.expert && [...expertSel.options].some((o) => o.value === prefs.expert)) {
         expertSel.value = prefs.expert;
       }
@@ -1946,8 +2247,8 @@ async function loadAgentRegistry() {
         ? skills.skills.map((sk) =>
           `<label class="skill-chip" title="${esc(sk.description)}"><input type="checkbox" class="agent-skill" value="${esc(sk.name)}"${prefs.skills.includes(sk.name) ? ' checked' : ''} /><span>${esc(sk.name)}</span></label>`).join('')
         : '<span class="muted small">暂无 skill（把 SKILL.md 放进 skills/ 目录）</span>';
-      $$('.agent-skill').forEach((c) => c.onchange = () => { syncSkillChips(); saveUiPrefs(); });
-      syncSkillChips();
+      $$('.agent-skill').forEach((c) => c.onchange = () => syncChoices());
+      syncChoices(false);
     }
   } catch (e) {
     if (skillsBox) skillsBox.textContent = '注册表加载失败：' + e.message;
@@ -2005,132 +2306,159 @@ function bindMemoryPanel() {
     } catch (e) { alert('添加记忆失败：' + e.message); }
     btn.disabled = false;
   };
-  loadMemory();
 }
 
-async function boot() {
-  renderNav();
-  bindMemoryPanel();
-  loadAgentRegistry();
-
-  $('#new-chat').onclick = () => {
-    switchSection('chat'); closeSidebar();
-    state.currentRun = null; $('#chat-title').textContent = '新会话';
-    $('#messages').innerHTML = welcomeHtml();
-    bindExamples(); loadRuns(); $('#input').focus();
+// 原生 details 提供键盘开合；点击空白、移出焦点或 Esc 时收起。
+function closeMenu(menu) {
+  menu.open = false;
+  $('summary', menu).focus({ preventScroll: true });
+}
+function bindMenus() {
+  const closeOutside = (event) => {
+    for (const menu of $$('.menu[open]')) {
+      if (!menu.contains(event.target)) menu.open = false;
+    }
   };
-  bindExamples();
-
-  // 工具栏：模式分段控件 / 专家 / 高级折叠 / 窄屏侧栏（偏好持久化）。
-  setMode(loadUiPrefs().mode || 'loop');
-  $$('.seg-btn').forEach((b) => b.onclick = () => { setMode(b.dataset.mode); saveUiPrefs(); $('#input').focus(); });
-  $('#agent-expert').onchange = saveUiPrefs;
-  $('#advanced-toggle').onclick = () => {
-    const panel = $('#advanced-panel');
-    panel.hidden = !panel.hidden;
-    $('#advanced-toggle').setAttribute('aria-expanded', String(!panel.hidden));
-    $('#advanced-toggle').classList.toggle('active', !panel.hidden);
-  };
+  document.addEventListener('pointerdown', closeOutside);
+  document.addEventListener('focusin', closeOutside);
+}
+function bindNavigation() {
+  bindMenus();
+  syncSidebar();
+  mobile.addEventListener('change', closeSidebar);
   $('#sidebar-toggle').onclick = openSidebar;
-  $('#sidebar-close').onclick = closeSidebar;
+  $('#sidebar-close').onclick = () => {
+    if (mobile.matches) return closeSidebar();
+    document.body.classList.add('sidebar-collapsed');
+    syncSidebar();
+    $('#sidebar-toggle').focus();
+  };
   $('#scrim').onclick = closeSidebar;
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeSidebar(); $('#skills-menu')?.removeAttribute('open'); } });
-  document.addEventListener('click', (e) => {
-    const menu = $('#skills-menu');
-    if (menu?.open && !menu.contains(e.target)) menu.removeAttribute('open');
+  const tools = $('#tools-toggle');
+  function expandTools(expanded) {
+    tools.setAttribute('aria-expanded', String(expanded));
+    $('#section-nav').hidden = !expanded;
+  }
+  try { expandTools(localStorage.getItem('moyu.tools') !== 'closed'); } catch (_) {}
+  tools.onclick = () => {
+    expandTools($('#section-nav').hidden);
+    try { localStorage.setItem('moyu.tools', $('#section-nav').hidden ? 'closed' : 'open'); } catch (_) {}
+  };
+  $('#today-line').onclick = () => { switchSection('timetable'); closeSidebar(); };
+  $('#back-chat').onclick = () => switchSection('chat');
+  $('#new-chat').onclick = $('#quick-chat').onclick = newChat;
+  $('#run-search').oninput = () => {
+    $('#clear-runs').resetConfirmation?.();
+    renderRuns();
+  };
+  if (/Mac/.test(navigator.platform)) $('#search-key').textContent = '⌘ K';
+  setTheme(document.documentElement.dataset.theme === 'dark');
+  $('#theme-toggle').onclick = () => {
+    setTheme(document.documentElement.dataset.theme !== 'dark');
+    try { localStorage.setItem('moyu.theme', document.documentElement.dataset.theme); } catch (_) {}
+  };
+  $$('[data-close]').forEach((b) => { b.onclick = () => b.closest('dialog').close(); });
+  $$('.foot-btn').forEach((b) => { b.onclick = () => { closeMenu(b.closest('.menu')); openDrawer(b.dataset.drawer); }; });
+  $('#drawer').onclose = () => { state.drawer = null; };
+  document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.repeat || $('dialog[open]')) return;
+    if (e.key === 'Escape') {
+      const menu = $('.menu[open]');
+      if (menu) closeMenu(menu);
+      else closeSidebar();
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      openSidebar();
+      $('#run-search').focus();
+      $('#run-search').select();
+    }
+    if (e.altKey && !e.ctrlKey && e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      newChat();
+    }
   });
-
-  // 真实桌面：降级为回复建议版块内的可选增强，仍复用原有剪贴板桥接逻辑。
+  window.addEventListener('hashchange', () => {
+    const id = sectionFromHash() || 'chat';
+    if (id !== state.activeSection) switchSection(id);
+  });
+  const clearBtn = $('#clear-runs');
+  clearBtn.title = '清空历史记录（保留运行中的任务）';
+  clearBtn.onclick = async () => {
+    if (!state.runs.length || !confirmAgain(clearBtn, '确认清空？')) return;
+    clearBtn.disabled = true;
+    try {
+      await api('/api/agent/runs', { method: 'DELETE' });
+      resetChat();
+      await loadRuns();
+    } catch (e) {
+      clearBtn.title = e.message;
+      clearBtn.textContent = '清空失败';
+      setTimeout(() => { clearBtn.textContent = '清空'; }, 2000);
+    } finally { clearBtn.disabled = false; }
+  };
+}
+function bindComposer() {
+  bindMemoryPanel();
+  $('#agent-mode').value = loadUiPrefs().mode;
+  applyModeChrome();
+  $('#agent-mode').onchange = () => { applyModeChrome(); saveUiPrefs(); $('#input').focus(); };
+  const tools = $('#composer-tools');
+  $('#agent-expert').onchange = () => { syncChoices(); closeMenu(tools); };
+  $('#skills-menu').onclick = () => { closeMenu(tools); $('#skill-panel').showModal(); };
+  $('#advanced-toggle').onclick = () => {
+    closeMenu(tools);
+    $('#advanced-panel').showModal();
+    loadMemory();
+  };
   const realToggle = $('#real-mode');
   realToggle.onchange = async () => {
-    const hint = $('#clipboard-hint');
     if (realToggle.checked) {
       const cap = await get('/api/desktop').catch(() => ({}));
       if (!cap.clipboardRead) {
         realToggle.checked = false;
         alert('当前环境剪贴板桥接不可用（仅支持 Windows）');
-        return;
       }
-      hint.style.display = 'inline';
-      $('#disclaimer').textContent = '真实桌面模式 · 读剪贴板 → 决策起草 → 写回剪贴板 · 不自动发送 · 不碰支付';
-      $('#input').placeholder = '真实模式：先复制对方消息，点发送即读取剪贴板（此处输入可留空）';
-    } else {
-      hint.style.display = 'none';
-      applyModeChrome();
     }
+    applyModeChrome();
   };
-
-  const clearBtn = $('#clear-runs');
-  clearBtn.onclick = async () => {
-    if (!state.runs.length) { clearBtn.textContent = '空'; setTimeout(() => clearBtn.textContent = '清空', 1500); return; }
-    // 两段式确认：第一次点变"确认清空?"，第二次点才执行
-    if (clearBtn.dataset.confirm !== '1') {
-      clearBtn.dataset.confirm = '1';
-      clearBtn.textContent = '确认?';
-      clearBtn.classList.add('confirming');
-      setTimeout(() => { if (clearBtn.dataset.confirm === '1') { clearBtn.dataset.confirm = ''; clearBtn.textContent = '清空'; clearBtn.classList.remove('confirming'); } }, 3000);
-      return;
+  document.addEventListener('change', (e) => {
+    if (e.target.closest('#advanced-panel')) {
+      $('#advanced-toggle').classList.toggle('active', !!$('#advanced-panel label:not([hidden]) input:checked'));
+      syncToolSummary();
     }
-    try {
-      await api('/api/agent/runs', { method: 'DELETE' });
-      state.currentRun = null; $('#chat-title').textContent = '新会话';
-      clearBtn.dataset.confirm = ''; clearBtn.textContent = '清空'; clearBtn.classList.remove('confirming');
-      await loadRuns();
-    } catch (e) { clearBtn.textContent = '失败'; clearBtn.title = e.message; setTimeout(() => clearBtn.textContent = '清空', 1500); }
-  };
-
-  $('#send').onclick = send;
-  $('#input').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
-  $('#drawer-close').onclick = closeDrawer;
-  $$('.foot-btn').forEach((b) => b.onclick = () => openDrawer(b.dataset.drawer));
-  window.addEventListener('hashchange', () => {
-    const id = sectionFromHash();
-    if (id && id !== state.activeSection) switchSection(id);
   });
-
-  try {
-    const meta = await get('/api/meta'); $('#ver').textContent = meta.version;
-    state.models = await get('/api/models');
-    const sel = $('#model-select');
-    sel.innerHTML = state.models.map((m) => `<option value="${m.id}" ${m.id === 'mock' ? 'selected' : ''}>${esc(m.label)}${m.id === 'mock' || m.noKey ? '' : (m.keyReady ? ' ·✓' : ' ·无key')}</option>`).join('');
-    sel.onchange = () => {
-      const m = state.models.find((x) => x.id === sel.value);
-      $('#mode-pill').textContent = m?.id === 'mock' ? 'mock' : (m?.local ? 'local' : 'live');
-      if (m?.local && state.localModels?.length && !$('#model-id').value.trim()) {
-        $('#model-id').value = state.localModels[0];
-      }
-    };
-    // 本地 Ollama 探测：下拉项标注可用性与已装模型，未装给安装提示。
-    get('/api/models/local').then((local) => {
-      const opt = sel.querySelector('option[value="ollama"]');
-      if (!opt) return;
-      state.localModels = (local.models || []).map((m) => m.name);
-      if (local.available && state.localModels.length) {
-        opt.textContent = `本地 Ollama（离线）· ${state.localModels.join(' / ')}`;
-        opt.title = '已装模型：' + state.localModels.join(', ');
-      } else if (local.available) {
-        opt.textContent = '本地 Ollama（离线）· 未装模型';
-        opt.title = 'Ollama 已运行但无模型，先执行 ollama pull qwen2.5:7b';
-      } else {
-        opt.textContent = '本地 Ollama（离线）· 未安装';
-        opt.title = local.installHint || '未检测到 Ollama';
-      }
-    }).catch(() => {});
-    await loadRuns();
-  } catch (e) {
-    $('#messages').innerHTML = `<div class="warnbox">无法连接后端：${esc(e.message)}<br>请先运行 node server.js（127.0.0.1:3080）</div>`;
-  }
-
-  // 默认进入通用 Agent 对话；工具箱版块可经 hash 深链直达。
-  const initial = sectionFromHash() || 'chat';
-  state.activeSection = initial;
-  switchSection(initial);
-
-  // 今日摘要 + 上课提醒（全局常驻，切到其它版块也能按时提醒）
+  $('#send').onclick = send;
+  $('#input').oninput = updateDraft;
+  $('#input').onkeydown = (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    if (!e.repeat) send();
+  };
+}
+async function boot() {
+  bindNavigation();
+  bindComposer();
+  switchSection(sectionFromHash() || 'chat');
+  loadAgentRegistry();
+  loadRuns();
   refreshTodayLine();
   ttStartReminderTicker();
   document.addEventListener('visibilitychange', () => {
+    refreshMonitors();
     if (!document.hidden) { refreshTodayLine(); ttTickReminders(); }
   });
+  // 首屏独立资源并发加载。历史或本地模型探测失败不影响其他工具。
+  get('/api/meta').then((meta) => { $('#ver').textContent = meta.version; })
+    .catch(() => { $('.version').hidden = true; });
+  try {
+    state.models = await get('/api/models');
+    bindModels();
+  } catch (e) {
+    $('#mode-pill').textContent = '模型加载失败';
+    $('#model-toggle').title = e.message + ' · 点击重试';
+    $('#model-toggle').dataset.kind = 'error';
+    $('#model-toggle').onclick = () => location.reload();
+  }
 }
 boot();

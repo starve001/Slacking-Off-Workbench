@@ -3,155 +3,160 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="color-scheme" content="dark" />
-<title>摸鱼 Agent · 通用 AI Agent 工作台</title>
-<!-- Anti-FOUC：在首帧前锁定深色，避免原生控件/滚动条闪白 -->
-<script>try{document.documentElement.style.colorScheme='dark'}catch(e){}</script>
+<meta name="color-scheme" content="light dark" />
+<title>摸鱼 Agent · 本地工作台</title>
+<script>try { if (localStorage.getItem('moyu.theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (_) {}</script>
+<link rel="icon" type="image/svg+xml" href="/logo.svg" />
 <link rel="stylesheet" href="/style.css" />
+<link rel="stylesheet" href="/workspace.css" />
 </head>
 <body>
 <div class="app">
-  <!-- 左侧：新建会话 + 会话列表为主，版块退到下方「工具箱」 -->
   <aside class="sidebar" id="sidebar" aria-label="会话与工具箱">
     <div class="brand">
-      <div class="brand-mark" aria-hidden="true">M</div>
-      <div class="brand-text">
-        <div class="brand-name">摸鱼 Agent</div>
-        <div class="brand-sub">通用 AI Agent · v<span id="ver">—</span></div>
-      </div>
-      <button class="icon-btn sidebar-close" id="sidebar-close" type="button" aria-label="关闭侧栏">×</button>
+      <img src="/logo.svg" width="35" height="35" alt="" />摸鱼 Agent
+      <button class="icon-btn" id="sidebar-close" type="button" aria-label="收起侧栏" title="收起侧栏" aria-controls="sidebar"><svg class="icon"><use href="/icons.svg#panel"/></svg></button>
     </div>
-
-    <div class="today-line" id="today-line" hidden></div>
-
-    <button class="new-chat" id="new-chat" type="button">＋ 新建会话</button>
-
-    <div class="side-label">会话 <button class="clear-runs" id="clear-runs" type="button" title="删除全部会话" aria-label="清空全部会话">清空</button></div>
-    <div class="session-list" id="session-list" aria-label="历史会话">
-      <div class="skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
-    </div>
-
-    <div class="side-label toolbox-label">工具箱</div>
+    <button class="new-chat" id="new-chat" type="button" aria-keyshortcuts="Alt+N">
+      <svg class="icon"><use href="/icons.svg#compose"/></svg>新建会话<kbd>Alt N</kbd>
+    </button>
+    <label class="search">
+      <svg class="icon"><use href="/icons.svg#search"/></svg>
+      <input type="search" id="run-search" placeholder="搜索会话" aria-label="搜索会话标题或编号" aria-keyshortcuts="Control+K Meta+K" autocomplete="off" />
+      <kbd id="search-key">Ctrl K</kbd>
+    </label>
+    <button class="today-line" id="today-line" type="button" hidden></button>
+    <button class="side-label" id="tools-toggle" type="button" aria-controls="section-nav" aria-expanded="true">工具箱<svg class="icon chevron"><use href="/icons.svg#chevron"/></svg></button>
     <nav class="section-nav" id="section-nav" aria-label="工具箱版块"></nav>
-
-    <div class="side-foot">
-      <button class="foot-btn" data-drawer="sections" type="button">▦ 版块方案</button>
-      <button class="foot-btn" data-drawer="projects" type="button">◎ 开源选型</button>
-      <button class="foot-btn" data-drawer="profile" type="button">⚙ 环境档案</button>
-      <button class="foot-btn" data-drawer="health" type="button">✓ 体检</button>
+    <div class="side-label history-title">历史会话
+      <button class="clear-runs" id="clear-runs" type="button" aria-label="清空全部会话" hidden>清空</button>
     </div>
+    <div class="session-list" id="session-list" aria-label="历史会话">
+      <div class="side-empty">加载会话…</div>
+    </div>
+    <details class="side-foot menu">
+      <summary><svg class="icon"><use href="/icons.svg#settings"/></svg>工作台设置<span class="version">v<span id="ver">—</span></span><svg class="icon chevron"><use href="/icons.svg#chevron"/></svg></summary>
+      <div class="menu-list">
+        <button class="foot-btn" data-drawer="profile" type="button"><svg class="icon"><use href="/icons.svg#settings"/></svg>环境档案</button>
+        <button class="foot-btn" data-drawer="health" type="button"><svg class="icon"><use href="/icons.svg#pulse"/></svg>系统体检</button>
+        <button class="foot-btn" data-drawer="sections" type="button"><svg class="icon"><use href="/icons.svg#grid"/></svg>版块方案</button>
+        <button class="foot-btn" data-drawer="projects" type="button"><svg class="icon"><use href="/icons.svg#box"/></svg>开源选型</button>
+      </div>
+    </details>
   </aside>
   <div class="scrim" id="scrim" hidden></div>
 
-  <!-- 中间舞台：默认通用 Agent 对话，工具箱版块切换主视图 -->
   <div class="stage">
-    <!-- 视图 A：Agent 对话（通用 Agent 默认；回复工作流为模式切换） -->
-    <main class="chat" id="chat-view">
-      <header class="chat-head">
-        <button class="icon-btn sidebar-toggle" id="sidebar-toggle" type="button" aria-label="打开侧栏" aria-expanded="false" aria-controls="sidebar">☰</button>
-        <div class="chat-title" id="chat-title">新会话</div>
-        <div class="head-actions">
-          <select id="model-select" title="选择底层模型" aria-label="选择底层模型"></select>
-          <input id="model-id" class="head-input" type="text" placeholder="模型ID(可选)" aria-label="覆盖默认模型 ID" title="覆盖预设默认模型，如 hunyuan-pro / qwen-plus / glm-4-flash" />
-          <input id="base-url" class="head-input" type="text" placeholder="API地址(custom用)" aria-label="自定义 API 地址" title="custom 预设必填，如 http://127.0.0.1:11434/v1" />
-          <span class="mode-pill" id="mode-pill">mock</span>
-        </div>
-      </header>
-
-      <div class="messages" id="messages">
+    <!-- 所有版块共用导航，手机打开任一工具后仍可回到当前会话。 -->
+    <header class="chat-head">
+      <button class="icon-btn" id="sidebar-toggle" type="button" aria-label="打开侧栏" title="打开侧栏" aria-expanded="false" aria-controls="sidebar"><svg class="icon"><use href="/icons.svg#panel"/></svg></button>
+      <button id="back-chat" type="button" hidden><svg class="icon"><use href="/icons.svg#back"/></svg>返回对话</button>
+      <button class="model-btn" id="model-toggle" type="button" aria-haspopup="dialog" data-kind="mock" title="本地预设回复，未调用大模型 · 点击切换模型">
+        <span id="mode-pill">本地模拟</span><svg class="icon chevron"><use href="/icons.svg#chevron"/></svg>
+      </button>
+      <div class="chat-title" id="chat-title"></div>
+      <button class="icon-btn" id="theme-toggle" type="button" aria-label="切换主题">
+        <svg class="icon moon"><use href="/icons.svg#moon"/></svg><svg class="icon sun"><use href="/icons.svg#sun"/></svg>
+      </button>
+      <button class="icon-btn" id="quick-chat" type="button" aria-label="新建会话" title="新建会话"><svg class="icon"><use href="/icons.svg#compose"/></svg></button>
+    </header>
+    <main class="chat empty" id="chat-view">
+      <div class="chat-body">
         <div class="welcome" id="welcome">
-          <div class="welcome-logo" aria-hidden="true">M</div>
-          <h1>有什么可以帮你？</h1>
-          <p>我是通用 Agent，可以调用<b>工具、Skill 与专家子 agent</b> 完成任务；读文件与搜索直接执行，<b>写文件与运行命令会先请你批准</b>。</p>
-          <div class="examples">
-            <button class="example" type="button" data-text="读一下 README，总结这个项目的结构和主要功能">读一下 README 总结项目结构</button>
-            <button class="example" type="button" data-expert="math-modeler" data-text="用 math-modeler 专家拆解一道数学建模题：先给建模思路、变量定义和求解步骤">用 math-modeler 专家拆解一道建模题</button>
-            <button class="example" type="button" data-skill="jupyter-lab-report" data-text="加载 jupyter-lab-report skill，帮我规划一份实验报告的结构与步骤">加载 jupyter-lab-report skill 规划实验报告</button>
-          </div>
+          <img src="/nap.svg" width="108" height="78" alt="趴在课本上打盹的小猫" />
+          <h1>今天想做点什么？</h1>
         </div>
-      </div>
-
-      <div class="composer">
-        <div class="composer-inner">
-          <textarea id="input" rows="2" aria-label="描述任务，或输入对话内容" placeholder="描述一个任务…（Enter 发送，Shift+Enter 换行）"></textarea>
-
-          <!-- 高级选项：Planner / 记忆 / 剪贴板桥接，默认收起 -->
-          <div class="advanced-panel" id="advanced-panel" hidden>
-            <div class="advanced-grid">
-              <label class="desktop-toggle"><input type="checkbox" id="opt-planner" /> Planner 规划<span class="muted">模型选工具组计划，副作用步仍需审批</span></label>
-              <label class="desktop-toggle"><input type="checkbox" id="opt-memory" /> 注入相关记忆<span class="muted">偏好 / 事实 / 经验</span></label>
-              <label class="desktop-toggle"><input type="checkbox" id="opt-remember" /> 运行后沉淀经验<span class="muted">脱敏 lesson</span></label>
-              <label class="desktop-toggle"><input type="checkbox" id="real-mode" /> 剪贴板桥接<span class="muted">真实桌面 · 实验性，默认关闭</span></label>
-            </div>
-            <label class="clipboard-hint" id="clipboard-hint" style="display:none">已开启：请先复制对方消息，回复将写入剪贴板，由你自行粘贴发送。</label>
-            <div class="memory-panel">
-              <div class="memory-head">长期记忆 <span class="muted small">本地保存，默认不注入</span></div>
-              <div id="memory-list" class="memory-list"><div class="muted small">加载中…</div></div>
-              <div class="memory-add">
-                <select id="memory-kind" aria-label="记忆类型">
-                  <option value="preference">偏好</option>
-                  <option value="fact">事实</option>
-                  <option value="lesson">经验</option>
-                </select>
-                <input id="memory-text" type="text" placeholder="如：回复尽量简短，别用表情包" aria-label="记忆内容" />
-                <input id="memory-tags" type="text" placeholder="标签,逗号分隔" aria-label="记忆标签" />
-                <button class="btn" id="memory-add-btn" type="button">添加</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="composer-bar">
-            <div class="toolbar-left">
-              <input type="hidden" id="agent-mode" value="loop" />
-              <div class="segmented" role="group" aria-label="运行模式">
-                <button class="seg-btn active" id="mode-loop" type="button" data-mode="loop" aria-pressed="true">通用 Agent</button>
-                <button class="seg-btn" id="mode-workflow" type="button" data-mode="workflow" aria-pressed="false">回复工作流</button>
-              </div>
-              <label class="toolbar-select">
-                <span class="sr-only">专家</span>
-                <select id="agent-expert" aria-label="专家"><option value="">主 agent</option></select>
-              </label>
-              <details class="skills-menu" id="skills-menu">
-                <summary aria-label="预载 Skill 多选">Skill<span class="skills-count" id="skills-count" hidden>0</span></summary>
-                <div class="skills-popover">
-                  <div class="skills-popover-title">预载 Skill</div>
-                  <div id="agent-skills-list" class="skills-chips"><span class="muted small">加载中…</span></div>
+        <div class="messages" id="messages" role="log" aria-label="会话内容"></div>
+        <div class="composer">
+          <div class="composer-inner">
+            <textarea id="input" rows="1" maxlength="4000" aria-label="描述任务，或输入对话内容" placeholder="问点什么…"></textarea>
+            <div class="composer-bar">
+              <details class="menu" id="composer-tools">
+                <summary class="tool-trigger" aria-label="工具与高级选项" title="专家、技能与高级选项">
+                  <svg class="icon"><use href="/icons.svg#plus"/></svg>工具<span id="choice-summary"></span>
+                </summary>
+                <div class="menu-list">
+                  <label id="expert-control">
+                    <svg class="icon"><use href="/icons.svg#expert"/></svg>选择专家<span id="expert-name">默认</span><svg class="icon chevron"><use href="/icons.svg#chevron"/></svg>
+                    <select id="agent-expert" aria-label="专家"><option value="">默认（主 Agent）</option></select>
+                  </label>
+                  <button type="button" id="skills-menu" aria-haspopup="dialog">
+                    <svg class="icon"><use href="/icons.svg#skill"/></svg>预载技能<b id="skills-count" hidden>0</b>
+                  </button>
+                  <button type="button" id="advanced-toggle" aria-haspopup="dialog" title="高级选项与记忆管理">
+                    <svg class="icon"><use href="/icons.svg#tune"/></svg>高级选项
+                  </button>
                 </div>
               </details>
-              <button class="toolbar-btn" id="advanced-toggle" type="button" aria-expanded="false" aria-controls="advanced-panel">高级</button>
-            </div>
-            <div class="toolbar-right">
-              <label class="auto-approve" id="auto-approve-wrap" hidden><input type="checkbox" id="auto-approve" checked /> 自动通过审批门禁</label>
-              <button class="send" id="send" type="button" aria-label="发送">发送</button>
+              <label class="auto-approve" id="auto-approve-wrap" hidden><input type="checkbox" id="auto-approve" checked />自动批准起草和填入</label>
+              <label class="mode-select" title="切换运行模式">
+                <span id="mode-name">通用 Agent</span><svg class="icon chevron"><use href="/icons.svg#chevron"/></svg>
+                <select id="agent-mode" aria-label="运行模式"><option value="loop">通用 Agent</option><option value="workflow">回复工作流</option></select>
+              </label>
+              <button class="send" id="send" type="button" aria-label="发送" title="Enter 发送，Shift+Enter 换行">
+                <span id="send-label" aria-live="polite"></span><svg class="icon"><use href="/icons.svg#up"/></svg>
+              </button>
             </div>
           </div>
+          <div id="send-error" role="alert" hidden></div>
         </div>
-        <div class="disclaimer" id="disclaimer">通用 Agent · 写文件与运行命令需逐个批准 · 批准绑定具体动作</div>
+        <div class="examples" id="examples" aria-label="任务示例"></div>
       </div>
+      <footer class="disclaimer"><span id="disclaimer">写入文件和运行命令前，都会先请你确认</span></footer>
     </main>
-
-    <!-- 视图 B：刷课 / 作业版块 / 毕设竞赛 的方案工作台（无对话输入框） -->
     <main class="workbench" id="workbench-view" hidden></main>
-
-    <!-- 视图 C：课程表（真实功能模块，独立周视图，不套方案卡片） -->
     <main class="timetable" id="timetable-view" hidden></main>
-
-    <!-- 视图 D：找羊毛（只读巡查，白名单数据源，不下单不领券） -->
     <main class="deals" id="deals-view" hidden></main>
-
-    <!-- 视图 E：学习通课程（本地管理，不登录不抓取不代交） -->
     <main class="chaoxing" id="chaoxing-view" hidden></main>
   </div>
-
-  <!-- 右侧：全局抽屉（选型总表 / 环境档案 / 体检） -->
-  <aside class="drawer" id="drawer" aria-label="详情抽屉">
-    <div class="drawer-head">
-      <div class="drawer-title" id="drawer-title">版块方案</div>
-      <button class="drawer-close" id="drawer-close" type="button" aria-label="关闭抽屉">×</button>
-    </div>
-    <div class="drawer-body" id="drawer-body"></div>
-  </aside>
 </div>
+
+<dialog id="model-panel" aria-labelledby="model-title">
+  <form id="model-form">
+    <div class="dialog-head"><h2 id="model-title">模型设置</h2><button class="icon-btn" type="button" data-close aria-label="关闭模型设置">×</button></div>
+    <label class="field">模型服务<select id="model-select" aria-label="选择底层模型" required></select></label>
+    <p class="model-hint" id="model-hint"></p>
+    <label class="field" id="model-field">模型 ID<input id="model-id" type="text" list="model-options" autocomplete="off" placeholder="留空使用默认模型" /></label>
+    <datalist id="model-options"></datalist>
+    <label class="field" id="url-field" hidden>API 地址<input id="base-url" type="url" pattern="https?://.+" title="请输入 http 或 https 地址" autocomplete="off" placeholder="http://127.0.0.1:11434/v1" /></label>
+    <div class="dialog-foot"><button class="btn ghost" data-close type="button">取消</button><button class="btn" type="submit">应用</button></div>
+  </form>
+</dialog>
+<dialog id="skill-panel" aria-labelledby="skill-title">
+  <div class="dialog-head"><h2 id="skill-title">预载技能</h2><button class="icon-btn" type="button" data-close aria-label="关闭技能设置">×</button></div>
+  <p class="muted">可多选。选中的技能将在下次运行时加载。</p>
+  <div id="agent-skills-list" class="skills-chips"><span class="muted">加载中…</span></div>
+  <div class="dialog-foot"><button class="btn" data-close type="button">完成</button></div>
+</dialog>
+<dialog id="advanced-panel" aria-labelledby="advanced-title">
+  <div class="dialog-head"><h2 id="advanced-title">高级选项</h2><button class="icon-btn" type="button" data-close aria-label="关闭高级选项">×</button></div>
+  <div class="advanced-grid">
+    <label><input type="checkbox" id="opt-planner" />模型规划<span class="muted">由模型规划工作流，动作仍需审批</span></label>
+    <label><input type="checkbox" id="opt-memory" />注入相关记忆<span class="muted">匹配已有偏好、事实和经验</span></label>
+    <label><input type="checkbox" id="opt-remember" />运行后记录经验<span class="muted">只记录脱敏摘要</span></label>
+    <label id="clipboard-control"><input type="checkbox" id="real-mode" />剪贴板桥接<span class="muted">Windows · 仅回复工作流</span></label>
+  </div>
+  <p class="note" id="clipboard-hint" hidden>请先复制对方消息。回复将写回剪贴板，由你自行粘贴发送。</p>
+  <section class="memory-panel">
+    <h3>长期记忆 <span class="muted small">仅保存在本机</span></h3>
+    <div id="memory-list" class="memory-list"></div>
+    <div class="memory-add">
+      <select id="memory-kind" aria-label="记忆类型"><option value="preference">偏好</option><option value="fact">事实</option><option value="lesson">经验</option></select>
+      <input id="memory-text" type="text" placeholder="如：回复尽量简短" aria-label="记忆内容" />
+      <input id="memory-tags" type="text" placeholder="标签，逗号分隔" aria-label="记忆标签" />
+      <button class="btn ghost" id="memory-add-btn" type="button">添加</button>
+    </div>
+  </section>
+  <div class="dialog-foot"><button class="btn" data-close type="button">完成</button></div>
+</dialog>
+<dialog class="drawer" id="drawer" aria-labelledby="drawer-title">
+  <div class="drawer-head">
+    <div class="drawer-title" id="drawer-title">版块方案</div>
+    <button class="icon-btn" id="drawer-close" type="button" data-close aria-label="关闭抽屉">×</button>
+  </div>
+  <div class="drawer-body" id="drawer-body"></div>
+</dialog>
+<script src="/run-monitor.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

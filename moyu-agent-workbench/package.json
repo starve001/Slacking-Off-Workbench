@@ -7,7 +7,7 @@
   "name": "moyu-agent-workbench",
   "private": true,
   "scripts": {
-    "check": "node --check server.js && node --check public/app.js && node --check lib/agent.js && node --check lib/jev-tools.js && node --check lib/decider.js && node --check lib/models.js && node --check lib/deals.js && node --check lib/chaoxing.js && node --check lib/planner.js && node --check lib/verifier.js && node --check lib/memory.js && node --check lib/structured.js && node --check eval/run.js && node --check lib/registry.js && node --check lib/loop.js && node --check lib/skills.js && node --check lib/experts.js && node --check lib/workspace-tools.js && node --check lib/paths.js && node --check scripts/build-zip.js && node --check desktop/main.js && node --check lib/browser-tools.js && node --check lib/ollama.js",
+    "check": "node --check server.js && node --check public/app.js && node --check public/run-monitor.js && node --check lib/agent.js && node --check lib/jev-tools.js && node --check lib/decider.js && node --check lib/models.js && node --check lib/mock-loop.js && node --check lib/deals.js && node --check lib/chaoxing.js && node --check lib/planner.js && node --check lib/verifier.js && node --check lib/memory.js && node --check lib/structured.js && node --check eval/run.js && node --check lib/registry.js && node --check lib/loop.js && node --check lib/skills.js && node --check lib/experts.js && node --check lib/workspace-tools.js && node --check lib/paths.js && node --check scripts/build-zip.js && node --check desktop/main.js && node --check lib/browser-tools.js && node --check lib/ollama.js",
     "start": "node server.js",
     "test": "node --test",
     "eval": "node eval/run.js",

@@ -28,7 +28,6 @@ function seedFixtures() {
   fs.writeFileSync(path.join(WS, 'src', 'hello.txt'), '第一行\nhello agent\n第三行\n');
   fs.writeFileSync(path.join(WS, '.env'), 'SECRET=should-not-read\n');
   fs.writeFileSync(path.join(WS, '.git', 'config'), '[core]\n');
-  try { fs.symlinkSync(path.join(__dirname, '..', 'package.json'), path.join(WS, 'escape-link')); } catch (_) {}
 
   fs.rmSync(SKILLS_DIR, { recursive: true, force: true });
   fs.mkdirSync(path.join(SKILLS_DIR, 'demo-skill', 'scripts'), { recursive: true });
@@ -38,6 +37,11 @@ function seedFixtures() {
   fs.mkdirSync(path.join(SKILLS_DIR, 'plain-skill'), { recursive: true });
   fs.writeFileSync(path.join(SKILLS_DIR, 'plain-skill', 'SKILL.md'),
     '# plain-skill 标题\n\n无 frontmatter 的技能说明段落。\n');
+
+  // 普通 Windows 用户无需管理员权限即可创建目录 junction。
+  const link = path.join(WS, 'escape-link');
+  if (process.platform === 'win32') fs.symlinkSync(SKILLS_DIR, link, 'junction');
+  else fs.symlinkSync(path.join(__dirname, '..', 'package.json'), link);
 
   fs.writeFileSync(EXPERTS_FILE, JSON.stringify({
     experts: [
@@ -135,13 +139,61 @@ test('loop: 多轮工具调用后 final，observation 回喂，usage 计数', as
   assert.equal(r.usage.stepsExecuted, 2);
 });
 
-test('loop: mock provider 脚本化闭环（默认目标/专家/skill）', async () => {
+test('loop: 本地问候、身份和帮助直接回复；即使选了专家也不扫目录', async () => {
+  for (const [goal, expected, expert] of [
+    ['你好', /你好/], ['你好呀！', /你好/, 'researcher'], ['Hello!', /hello/i],
+    ['在吗？', /在/], ['谢谢你', /不客气/], ['你能做什么？', /工作区/],
+    ['你好，你是什么模型？', /本地模拟/], ['这是谁回复的？', /本地模拟/],
+    ['你是谁', /mock-echo/], ['请问怎么切换模型？', /Ollama/],
+  ]) {
+    const r = await agent.run(mock, { mode: 'loop', goal, expert });
+    assert.equal(r.status, 'done', goal);
+    assert.equal(r.provider.mode, 'mock');
+    assert.equal(r.provider.model, 'mock-echo');
+    assert.deepEqual(r.loopSteps, [], goal);
+    assert.equal(r.usage.modelCalls, 1);
+    assert.match(r.answer, expected, goal);
+    assert.doesNotMatch(r.answer, /observation|fs\.list|完成目标|RUN-/);
+  }
+});
+
+test('loop: 模拟模式不把开放问题、写作或否定句当成工具指令', async () => {
+  for (const goal of ['帮我写一首诗', '今天的天气怎么样？', '如何创建文件？', '请问创建文件？', '不要查看工作区', '什么是技能？', '怎样成为专家？']) {
+    const r = await agent.run(mock, { mode: 'loop', goal });
+    assert.equal(r.status, 'done', goal);
+    assert.deepEqual(r.loopSteps, [], goal);
+    assert.match(r.answer, /切换模型/);
+    assert.doesNotMatch(r.answer, /已完成|已查看|observation/);
+  }
+});
+
+test('loop: 模拟工具被拒绝时不声称成功，也不输出原始错误或反复调用', async () => {
+  const r = await agent.run(mock, { mode: 'loop', goal: '写一个演示文件', expert: 'researcher' });
+  assert.equal(r.loopSteps.length, 1);
+  assert.equal(r.loopSteps[0].ok, false);
+  assert.match(r.answer, /没有成功/);
+  assert.doesNotMatch(r.answer, /已写入|observation/);
+  assert.equal(fs.existsSync(path.join(WS, 'agent-loop-demo.txt')), false);
+});
+
+test('loop: 模拟模式只列出技能时不擅自加载第一个', async () => {
+  const r = await agent.run(mock, { mode: 'loop', goal: '有哪些可用技能？' });
+  assert.deepEqual(r.loopSteps.map((s) => s.tool), ['skill.list']);
+  assert.match(r.answer, /demo-skill/);
+  assert.doesNotMatch(r.answer, /observation|\{"/);
+});
+
+test('loop: mock provider 脚本化闭环（工作区/专家/skill）', async () => {
   let r = await agent.run(mock, { mode: 'loop', goal: '看看工作区结构' });
   assert.equal(r.status, 'done');
-  assert.ok(r.answer);
+  assert.deepEqual(r.loopSteps.map((s) => s.tool), ['fs.list']);
+  assert.match(r.answer, /src\//);
+  assert.doesNotMatch(r.answer, /observation|完成目标|\{"/);
   r = await agent.run(mock, { mode: 'loop', goal: '请委派专家调研工作区' });
   assert.equal(r.status, 'done');
   assert.deepEqual(r.loopSteps.map((s) => s.tool), ['expert.researcher']);
+  assert.match(r.answer, /src\//);
+  assert.doesNotMatch(r.answer, /observation|\{"/);
   r = await agent.run(mock, { mode: 'loop', goal: '用 skill 技能完成任务' });
   assert.equal(r.status, 'done');
   assert.equal(r.loopSteps[0].tool, 'skill.list');
@@ -183,7 +235,7 @@ test('fs jail: 路径逃逸、符号链接逃逸、密钥读取、.git 写入全
     (e) => e.code === 'PATH_JAIL_ESCAPE');
   await assert.rejects(tools['fs.read'].run(mock, { path: '/etc/passwd' }, ctx),
     (e) => e.code === 'PATH_JAIL_ESCAPE');
-  await assert.rejects(tools['fs.read'].run(mock, { path: 'escape-link' }, ctx),
+  await assert.rejects(tools['fs.read'].run(mock, { path: process.platform === 'win32' ? 'escape-link/plain-skill/SKILL.md' : 'escape-link' }, ctx),
     (e) => e.code === 'PATH_JAIL_ESCAPE');
   await assert.rejects(tools['fs.read'].run(mock, { path: '.env' }, ctx),
     (e) => e.code === 'SECRET_PATH_DENIED');
@@ -241,7 +293,7 @@ test('shell: 危险命令硬拒绝，普通命令在 jail 内执行且剥离密�
   process.env.MOYU_TEST_SECRET_KEY = 'should-not-leak';
   try {
     const r = await tools['shell.run'].run(mock,
-      { command: 'echo "cwd=$(pwd) key=[$MOYU_TEST_SECRET_KEY]"' }, {});
+      { command: `node -e "console.log(process.cwd(), 'key=[' + (process.env.MOYU_TEST_SECRET_KEY || '') + ']')"` }, {});
     assert.equal(r.exitCode, 0);
     assert.ok(r.stdout.includes(WS));
     assert.ok(r.stdout.includes('key=[]'));
@@ -498,6 +550,6 @@ test('HTTP: 注册表路由 + loop 模式透传 + 未知专家/skill 400 + gate 
     await new Promise((r) => setTimeout(r, 50));
   }
   assert.equal(state.status, 'done');
-  assert.ok(state.result.answer);
+  assert.equal(state.result.answer, '已写入演示文件 agent-loop-demo.txt。');
   assert.ok(fs.existsSync(path.join(WS, 'agent-loop-demo.txt')));
 });
