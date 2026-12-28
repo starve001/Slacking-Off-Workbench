@@ -60,6 +60,8 @@
 
 ## 三分钟快速上手
 
+如需直接下载已打包软件包（ZIP 运行包或 Windows EXE），请前往 [**GitHub Releases 发布页**](https://github.com/starve001/Slacking-Off-Workbench/releases/latest) 下载最新版本资产。
+
 **环境要求**：Node.js **18 或以上**（浏览器自动化部分能力需 Node 22+）。Web 版运行零依赖，不需要先执行 `npm install`。
 
 ```bash

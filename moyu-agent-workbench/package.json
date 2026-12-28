@@ -11,7 +11,7 @@
     "start": "node server.js",
     "test": "node --test",
     "eval": "node eval/run.js",
-    "build:exe": "npx -y @yao-pkg/pkg . --targets node22-win-x64 --output dist/moyu-agent-workbench.exe",
+    "build:exe": "npx -y @yao-pkg/pkg@6.27.0 . --targets node22-win-x64 --output dist/moyu-agent-workbench.exe",
     "build:zip": "node scripts/build-zip.js",
     "desktop:dev": "electron .",
     "desktop:build": "electron-builder --win nsis portable"

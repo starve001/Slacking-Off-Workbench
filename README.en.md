@@ -61,6 +61,8 @@ All screenshots below use built-in sample courses and assignments, not personal 
 
 ## Three-minute quick start
 
+For prebuilt packages (ZIP archive or Windows EXE), download the latest assets from [**GitHub Releases**](https://github.com/starve001/Slacking-Off-Workbench/releases/latest).
+
 **Prerequisite:** Node.js **18 or newer** (some browser automation features require Node 22+). The web app has **zero runtime dependencies**, so `npm install` is not needed to run the web version.
 
 ```bash

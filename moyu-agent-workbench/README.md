@@ -19,6 +19,8 @@
 
 ## 下载与运行（压缩包 / exe）
 
+官方发布包下载地址：[GitHub Releases](https://github.com/starve001/Slacking-Off-Workbench/releases/latest)（在 Assets 中下载对应版本的 ZIP 或 EXE，并可用 `SHA256SUMS.txt` 核对完整性）。
+
 发布版本号见 [package.json](package.json)，开发中功能和发布记录见仓库根 [CHANGELOG.md](../CHANGELOG.md)。
 
 - **Windows exe（免安装）**：下载 `moyu-agent-workbench.exe` 双击运行，会自动打开浏览器到 http://127.0.0.1:3080 。数据（`runs/`、`data/`）保存在 **exe 同目录**，删 exe 前先备份该目录。exe 未做代码签名，首次运行 Windows SmartScreen 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」即可；介意的话用下面的压缩包源码版。`MOYU_NO_OPEN=1` 可关自动打开浏览器，`MOYU_DATA_DIR=<目录>` 可改数据目录，`MOYU_PORT` 改端口。
