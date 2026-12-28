@@ -156,7 +156,7 @@ function expertTools(knownToolNames, getRegistry) {
   const tools = {};
   for (const expert of experts) {
     const toolName = 'expert.' + expert.name;
-    const whitelist = expandWhitelist(expert.tools, knownToolNames);
+    const whitelist = expandWhitelist(expert.tools, knownToolNames).filter(n => !n.startsWith('mcp.'));
     tools[toolName] = {
       name: toolName, kind: 'expert', source: 'expert',
       desc: `委派子任务给专家「${expert.name}」：${expert.description}（工具白名单：${expert.tools.join(', ')}）`,
@@ -180,7 +180,7 @@ function expertTools(knownToolNames, getRegistry) {
         // 重新加载专家定义（本地配置可能已变更），白名单以最新为准。
         const fresh = loadExperts(Object.keys(allTools), ctx).experts
           .find((e) => e.name === expert.name) || expert;
-        let toolNames = expandWhitelist(fresh.tools, Object.keys(allTools));
+        let toolNames = expandWhitelist(fresh.tools, Object.keys(allTools)).filter(n => !n.startsWith('mcp.'));
         if (depth + 1 >= MAX_DEPTH) toolNames = toolNames.filter((n) => !n.startsWith('expert.'));
         // 专家不调用 workflow 专用工具（jev/desktop/llm.draft/audit）。
         toolNames = toolNames.filter((n) => !/^(jev\.|desktop\.|llm\.|audit\.)/.test(n));

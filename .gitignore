@@ -1,7 +1,12 @@
-# 个人环境档案绝不进仓库（含 LMS 凭据）
+# 个人环境档案与本机运行状态绝不进仓库（含 LMS 凭据、课表、资源市场记录）
 profile.json
 profile.local.json
 profile.*.local.json
+*.local.json
+*.local.json.*.tmp
+**/timetable.json
+**/timetable.json.*.tmp
+browser-profile/
 
 # LMS 凭据文件：只存账号密码，档案只留引用
 lms-credentials.json

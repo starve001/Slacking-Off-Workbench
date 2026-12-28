@@ -336,7 +336,9 @@ function weekOf(term, now = new Date()) {
   if (!term || !term.startDate) return { week: null, totalWeeks: term ? term.totalWeeks : null, beforeTerm: false, afterTerm: false };
   const start = parseISODate(term.startDate);
   if (!start) return { week: null, totalWeeks: term.totalWeeks, beforeTerm: false, afterTerm: false };
-  const diffDays = Math.floor((dateOnly(now) - dateOnly(start)) / 86400000);
+  // Count calendar days, not elapsed 24h blocks (DST changes the latter).
+  const dayNumber = (d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000;
+  const diffDays = dayNumber(now) - dayNumber(start);
   const raw = Math.floor(diffDays / 7) + 1;
   return {
     week: raw,
@@ -436,7 +438,8 @@ function nextCourse(data, now, lookaheadDays = 7) {
     const date = addDays(startDay, offset);
     const wo = weekOf(data.term, date);
     const day = isoDay(date);
-    const list = coursesOn(data, day, wo.beforeTerm || wo.afterTerm ? null : wo.week);
+    if (wo.beforeTerm || wo.afterTerm) continue;
+    const list = coursesOn(data, day, wo.week);
     for (const c of list) {
       const b = periodBounds(periods, c.startPeriod);
       if (!b) continue;
@@ -457,7 +460,7 @@ function today(data, { now = new Date() } = {}) {
   const periods = periodsOf(data);
   const wo = weekOf(data.term, now);
   const day = isoDay(now);
-  const list = coursesOn(data, day, wo.beforeTerm || wo.afterTerm ? null : wo.week);
+  const list = wo.beforeTerm || wo.afterTerm ? [] : coursesOn(data, day, wo.week);
   const minutes = now.getHours() * 60 + now.getMinutes();
 
   const currentEntry = list.find((c) => {
@@ -562,6 +565,14 @@ function importData(payload, { mode = 'replace', dryRun = false } = {}) {
   if (!incoming) throw fail('导入内容缺少 courses 数组', 'TIMETABLE_INVALID');
   if (incoming.length > MAX_COURSES) throw fail(`导入课程数超过上限 ${MAX_COURSES}`, 'TIMETABLE_LIMIT');
 
+  if (mode === 'merge' && incoming.length + data.courses.length > MAX_COURSES) {
+    throw fail(`合并后课程数超过上限 ${MAX_COURSES}`, 'TIMETABLE_LIMIT');
+  }
+  if (payload.source === 'screenshot') {
+    if (mode !== 'merge' || (data.term && payload.term)) throw fail('截图仅可合并课程，不能替换课表或已有学期。');
+    if (data.demo) throw fail('请先在课程表清空示例课程，核对学期后再导入。');
+    if (payload.expectedUpdatedAt !== data.updatedAt) throw fail('课表已在其他页面修改，请重新核对后导入。');
+  }
   const base = { ...data, courses: mode === 'merge' ? data.courses.slice() : [] };
   let term = data.term;
   if (payload.term) {
@@ -573,7 +584,10 @@ function importData(payload, { mode = 'replace', dryRun = false } = {}) {
   const preview = [];
   for (let i = 0; i < incoming.length; i++) {
     try {
-      const { course } = validateCourse(incoming[i], base, null);
+      const { course, weeks } = validateCourse(incoming[i], base, null);
+      if (payload.source === 'screenshot' && term && weeks.some((week) => week > term.totalWeeks)) {
+        throw fail(`周次超过本学期总周数 ${term.totalWeeks}，请核对。`);
+      }
       const conflictList = findConflicts(base, course, null);
       if (conflictList.length) {
         errors.push(`第 ${i + 1} 条「${course.name}」与已有课程冲突：${conflictList.map((c) => c.name).join('、')}`);

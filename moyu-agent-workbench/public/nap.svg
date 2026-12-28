@@ -5,7 +5,11 @@
       .zz { animation: breathe 3.8s ease-in-out infinite; }
       @keyframes breathe { 50% { transform: translate(1px, -3px); } }
     }
+    #eyes, #alert { display: none; }
+    #awake:target ~ .zz, #awake:target ~ g .doze, #rush:target ~ g .doze, #rush:target ~ .zz { display: none; }
+    #awake:target ~ g #eyes, #rush:target ~ g #eyes, #rush:target ~ #alert { display: inline; }
   </style>
+  <g id="awake"/><g id="rush"/>
   <defs>
     <path id="cat" d="M27 71Q21 63 24 49L28 21Q29 15 35 18L55 29Q66 26 81 29L99 17Q106 13 106 22L109 42Q125 46 128 62C138 62 135 51 133 47C128 37 140 33 145 42C155 63 141 78 124 77L109 88H42Z"/>
     <path id="cover" d="M10 71Q42 65 74 78Q96 66 136 70L130 96Q98 95 77 105Q74 107 70 105Q45 96 16 97Z"/>
@@ -30,9 +34,11 @@
     <use href="#sleep" stroke="#1c1d20" stroke-width="4"/>
   </g>
   <g stroke="white" stroke-width="4">
-    <path d="M43 47q5 7 12 1m23 0q7 6 12-1"/>
+    <g id="eyes" fill="#fff" stroke="none"><ellipse cx="49" cy="47" rx="3" ry="4.7"/><ellipse cx="84" cy="47" rx="3" ry="4.7"/></g>
+    <path class="doze" d="M43 47q5 7 12 1m23 0q7 6 12-1"/>
     <path d="M61 55q3 4 6 0 3 4 6 0" stroke-width="3.2"/>
     <path d="M39 69v-4m6 4v-4m55 2v-4m6 4v-4" stroke-width="2.8"/>
   </g>
   <path d="M34 28l9 6-11 5zm65-1-8 7 10 4z" fill="#fff"/>
+  <path id="alert" d="M128 14l-4 13m-2 8v.5" stroke="#D58A27" stroke-width="6"/>
 </svg>

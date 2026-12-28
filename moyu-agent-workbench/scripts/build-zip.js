@@ -33,13 +33,14 @@ function crc32(buf) {
 }
 
 // ---- 收集文件 ----
-const EXCLUDE_DIRS = new Set(['runs', 'dist', 'dist-desktop', 'node_modules', 'test', 'screenshots', '__pycache__', '.git']);
+const EXCLUDE_DIRS = new Set(['runs', 'dist', 'dist-desktop', 'node_modules', 'test', 'screenshots', 'browser-profile', 'logs', '__pycache__', '.git']);
 function excluded(rel) {
   const parts = rel.split('/');
   if (parts[0] === 'eval') return true;
   if (parts.some((p) => EXCLUDE_DIRS.has(p) || p.startsWith('.tmp-') || p.startsWith('.env'))) return true;
   if (/\.local\.json(\..*)?$/.test(rel)) return true;
-  if (rel === 'data/timetable.json' || rel.startsWith('data/timetable.json.')) return true;
+  if (parts[0] === 'data' && parts.length > 1 && rel !== 'data/profile.example.json') return true;
+  if (/^(?:credentials.*|secrets?\..*|lms-credentials\.json|.*\.(?:pem|key|p12|pfx))$/i.test(parts.at(-1))) return true;
   if (/\.(log|png)$/.test(rel)) return true;
   return false;
 }
@@ -130,8 +131,11 @@ function main() {
       `摸鱼 Agent 工作台 v${pkg.version}\n\n`
       + '运行：Windows 双击 start.bat；macOS/Linux 执行 ./start.sh（需 Node.js 18+）。\n'
       + '浏览器打开 http://127.0.0.1:3080 。数据保存在 moyu-agent-workbench/runs 与 data 目录。\n'
-      + '默认本地模拟，使用预设回复。点右上角的模型名进行设置。\n'
-      + '按 Enter 或点发送后，需要再次确认。Ctrl/⌘ + K 搜索会话，Alt + N 新建会话。\n', 'utf8'),
+      + '默认本地模拟，使用预设回复。点输入框右下角的模型名进行设置。\n'
+      + '输入 @ 引用工作区相对路径；输入 / 选择技能或快捷指令。/market 打开「工具箱 → 资源市场」。\n'
+      + '本机市场：安装后查看权限并启用，再点「去使用」。发布和审核仅在本机生效。详见 moyu-agent-workbench/docs/market.md。\n'
+      + '按 Enter 直接发送，Shift + Enter 换行。写文件、运行命令和 MCP 调用仍需批准。Ctrl/⌘ + K 搜索会话，Alt + N 新建会话。\n'
+      + '校园日程在本机计算。截图导入需选择视觉模型，点击开始识别才会发送图片；核对后再合并。\n', 'utf8'),
   });
   const out = process.argv[2]
     ? path.resolve(process.argv[2])

@@ -31,7 +31,7 @@ class RunMonitor {
       if (request.signal.aborted || !this.visible()) return;
       if (this.render(status)) return this.stop();
       // 等待用户批准时只需偶尔检查其他窗口的操作。本窗口批准/取消后立即读取。
-      const interval = status.status === 'awaiting_approval' ? 15000 : 700;
+      const interval = status.status === 'awaiting_approval' ? 15000 : status.preview !== undefined ? 180 : 700;
       this.timer = setTimeout(() => this.refresh(), interval);
     } catch (error) {
       if (!request.signal.aborted) this.onError(error);

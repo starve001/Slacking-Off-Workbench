@@ -11,6 +11,8 @@ data/timetable.json.*.tmp
 
 # 运行轨迹 / 临时状态 / 调试产物不入库
 runs/
+browser-profile/
+screenshots/
 .tmp-runs-*/
 test/.tmp-*
 *.png
@@ -27,3 +29,7 @@ dist/
 
 # Electron 桌面打包产物
 dist-desktop/
+
+# 本机资源库、创作与审核记录
+data/market.local.json
+data/market.local.json.*.tmp

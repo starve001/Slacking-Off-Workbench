@@ -41,7 +41,7 @@ class WorkspaceError extends Error {
   constructor(message, code) { super(message); this.code = code || 'WORKSPACE_DENIED'; this.retryable = false; }
 }
 
-const SECRET_BASENAME = /^(\.env(\..*)?|id_(rsa|ed25519|ecdsa|dsa)(\..*)?|.*\.(pem|key|p12|pfx)|credentials.*|.*secret.*|lms-credentials\.json|profile\.local\.json)$/i;
+const SECRET_BASENAME = /^(\.env(\..*)?|id_(rsa|ed25519|ecdsa|dsa)(\..*)?|.*\.(pem|key|p12|pfx)|credentials.*|.*secret.*|lms-credentials\.json|profile\.local\.json|market\.local\.json(?:\..*)?)$/i;
 const SECRET_DIRS = new Set(['.ssh', '.aws', '.gnupg']);
 
 function isSecretPath(rel) {

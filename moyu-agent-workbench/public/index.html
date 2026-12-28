@@ -9,6 +9,9 @@
 <link rel="icon" type="image/svg+xml" href="/logo.svg" />
 <link rel="stylesheet" href="/style.css" />
 <link rel="stylesheet" href="/workspace.css" />
+<link rel="stylesheet" href="/campus.css" />
+<link rel="stylesheet" href="/composer.css" />
+<link rel="stylesheet" href="/market.css" />
 </head>
 <body>
 <div class="app">
@@ -25,10 +28,13 @@
       <input type="search" id="run-search" placeholder="搜索会话" aria-label="搜索会话标题或编号" aria-keyshortcuts="Control+K Meta+K" autocomplete="off" />
       <kbd id="search-key">Ctrl K</kbd>
     </label>
-    <button class="today-line" id="today-line" type="button" hidden></button>
+    <div class="side-label">我的校园</div>
+    <nav class="section-nav" id="campus-nav" aria-label="我的校园">
+      <button class="nav-item" id="today-line" type="button"><svg class="icon"><use href="/icons.svg#today"/></svg>今日安排<span id="side-score" hidden></span></button>
+    </nav>
     <button class="side-label" id="tools-toggle" type="button" aria-controls="section-nav" aria-expanded="true">工具箱<svg class="icon chevron"><use href="/icons.svg#chevron"/></svg></button>
     <nav class="section-nav" id="section-nav" aria-label="工具箱版块"></nav>
-    <div class="side-label history-title">历史会话
+    <div class="side-label history-title">最近对话
       <button class="clear-runs" id="clear-runs" type="button" aria-label="清空全部会话" hidden>清空</button>
     </div>
     <div class="session-list" id="session-list" aria-label="历史会话">
@@ -51,9 +57,6 @@
     <header class="chat-head">
       <button class="icon-btn" id="sidebar-toggle" type="button" aria-label="打开侧栏" title="打开侧栏" aria-expanded="false" aria-controls="sidebar"><svg class="icon"><use href="/icons.svg#panel"/></svg></button>
       <button id="back-chat" type="button" hidden><svg class="icon"><use href="/icons.svg#back"/></svg>返回对话</button>
-      <button class="model-btn" id="model-toggle" type="button" aria-haspopup="dialog" data-kind="mock" title="本地预设回复，未调用大模型 · 点击切换模型">
-        <span id="mode-pill">本地模拟</span><svg class="icon chevron"><use href="/icons.svg#chevron"/></svg>
-      </button>
       <div class="chat-title" id="chat-title"></div>
       <button class="icon-btn" id="theme-toggle" type="button" aria-label="切换主题">
         <svg class="icon moon"><use href="/icons.svg#moon"/></svg><svg class="icon sun"><use href="/icons.svg#sun"/></svg>
@@ -63,47 +66,65 @@
     <main class="chat empty" id="chat-view">
       <div class="chat-body">
         <div class="welcome" id="welcome">
-          <img src="/nap.svg" width="108" height="78" alt="趴在课本上打盹的小猫" />
-          <h1>今天想做点什么？</h1>
+          <img id="mascot" src="/nap.svg" width="120" height="87" alt="摸仔，趴在课本上的小黑猫" />
+          <h1 id="campus-title">今天想怎么摸鱼？</h1>
+          <div id="campus-summary" class="campus-summary"></div>
         </div>
         <div class="messages" id="messages" role="log" aria-label="会话内容"></div>
         <div class="composer">
           <div class="composer-inner">
-            <textarea id="input" rows="1" maxlength="4000" aria-label="描述任务，或输入对话内容" placeholder="问点什么…"></textarea>
+            <div id="draft-tags" aria-label="当前上下文和技能" hidden></div>
+            <div id="suggestions" role="listbox" aria-label="上下文与指令" hidden></div>
+            <textarea id="input" rows="2" maxlength="4000" aria-label="描述任务，或输入对话内容" aria-controls="suggestions" aria-autocomplete="list" placeholder="今天帮你做些什么？ @ 添加上下文，/调用技能与指令"></textarea>
             <div class="composer-bar">
-              <details class="menu" id="composer-tools">
-                <summary class="tool-trigger" aria-label="工具与高级选项" title="专家、技能与高级选项">
-                  <svg class="icon"><use href="/icons.svg#plus"/></svg>工具<span id="choice-summary"></span>
-                </summary>
-                <div class="menu-list">
-                  <label id="expert-control">
-                    <svg class="icon"><use href="/icons.svg#expert"/></svg>选择专家<span id="expert-name">默认</span><svg class="icon chevron"><use href="/icons.svg#chevron"/></svg>
-                    <select id="agent-expert" aria-label="专家"><option value="">默认（主 Agent）</option></select>
-                  </label>
-                  <button type="button" id="skills-menu" aria-haspopup="dialog">
-                    <svg class="icon"><use href="/icons.svg#skill"/></svg>预载技能<b id="skills-count" hidden>0</b>
-                  </button>
-                  <button type="button" id="advanced-toggle" aria-haspopup="dialog" title="高级选项与记忆管理">
-                    <svg class="icon"><use href="/icons.svg#tune"/></svg>高级选项
-                  </button>
-                </div>
-              </details>
-              <label class="auto-approve" id="auto-approve-wrap" hidden><input type="checkbox" id="auto-approve" checked />自动批准起草和填入</label>
-              <label class="mode-select" title="切换运行模式">
-                <span id="mode-name">通用 Agent</span><svg class="icon chevron"><use href="/icons.svg#chevron"/></svg>
-                <select id="agent-mode" aria-label="运行模式"><option value="loop">通用 Agent</option><option value="workflow">回复工作流</option></select>
-              </label>
-              <button class="send" id="send" type="button" aria-label="发送" title="Enter 发送，Shift+Enter 换行">
-                <span id="send-label" aria-live="polite"></span><svg class="icon"><use href="/icons.svg#up"/></svg>
-              </button>
+              <div class="composer-left">
+                <details class="menu" id="composer-tools">
+                  <summary class="tool-trigger compose-tool" aria-label="添加上下文或附件" title="添加上下文或附件">
+                    <svg class="icon"><use href="/icons.svg#plus"/></svg><span id="choice-summary" hidden></span>
+                  </summary>
+                  <div class="menu-list">
+                    <button type="button" id="ref-menu"><svg class="icon"><use href="/icons.svg#folder"/></svg>添加文件/工作区上下文</button>
+                    <button type="button" id="image-menu" aria-haspopup="dialog" title="上传图片或附件说明：仅支持课表截图，其他文件请用 @ 引用"><svg class="icon"><use href="/icons.svg#scan"/></svg>上传图片 · 截图导入课表</button>
+                    <button type="button" id="advanced-toggle" aria-haspopup="dialog" title="Planner、记忆管理与剪贴板"><svg class="icon"><use href="/icons.svg#tune"/></svg>高级运行选项</button>
+                  </div>
+                </details>
+                <details class="menu" id="approval-menu">
+                  <summary class="compose-tool" aria-label="审批与权限设置" title="审批与权限设置"><svg class="icon"><use href="/icons.svg#alert-circle"/></svg></summary>
+                  <div class="menu-list approval-pop">
+                    <strong>审批与权限设置</strong><span id="approval-info"></span>
+                    <label class="auto-approve" id="auto-approve-wrap" hidden><input type="checkbox" id="auto-approve" checked />自动批准起草和填入</label>
+                    <p>高风险操作始终需要人工确认。回复工作流不会自动发送。</p>
+                    <button type="button" id="approval-market">管理资源权限<svg class="icon"><use href="/icons.svg#diagonal"/></svg></button>
+                  </div>
+                </details>
+                <label id="expert-control" title="选择专家">
+                  <span id="expert-avatar"></span><span id="expert-name">通用 Agent</span><svg class="icon chevron"><use href="/icons.svg#chevron"/></svg>
+                  <select id="agent-expert" aria-label="专家"><option value="">通用 Agent</option></select>
+                </label>
+                <select id="agent-mode" hidden aria-label="运行模式"><option value="loop">通用 Agent</option><option value="workflow">回复工作流</option></select>
+                <button type="button" class="compose-tool" id="mode-toggle" aria-label="切换运行模式" title="切换运行模式"><span id="mode-name" hidden>通用 Agent</span><svg class="icon"><use href="/icons.svg#bot"/></svg></button>
+                <button type="button" class="compose-tool" id="skills-menu" aria-label="预载技能" title="预载技能（/）" aria-haspopup="dialog"><svg class="icon"><use href="/icons.svg#bolt"/></svg><b id="skills-count" hidden>0</b></button>
+              </div>
+              <div class="composer-right">
+                <svg id="run-ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="9" stroke-dasharray="17 40"/></svg>
+                <button class="model-btn" id="model-toggle" type="button" aria-haspopup="dialog" data-kind="mock" title="本地预设回复，未调用大模型 · 点击切换模型">
+                  <span id="mode-pill">本地模拟</span><svg class="icon chevron"><use href="/icons.svg#chevron"/></svg>
+                </button>
+                <button type="button" class="compose-tool" id="dictate" aria-label="语音输入" title="语音输入（由浏览器提供，可能使用在线服务）" aria-pressed="false"><svg class="icon"><use href="/icons.svg#mic"/></svg></button>
+                <button class="send" id="send" type="button" aria-label="发送" title="Enter 发送，Shift+Enter 换行">
+                  <span id="send-label" aria-live="polite"></span><svg class="icon"><use href="/icons.svg#up"/></svg>
+                </button>
+              </div>
             </div>
           </div>
+          <div id="composer-note" role="status" hidden></div>
           <div id="send-error" role="alert" hidden></div>
         </div>
         <div class="examples" id="examples" aria-label="任务示例"></div>
       </div>
-      <footer class="disclaimer"><span id="disclaimer">写入文件和运行命令前，都会先请你确认</span></footer>
+      <footer class="disclaimer"><button type="button" id="connect-intro" hidden>本地模拟只提供预设回复，<span>接入大模型</span></button><span id="disclaimer">写入文件和运行命令前，都会先请你确认</span></footer>
     </main>
+    <main id="market-view" hidden></main>
     <main class="workbench" id="workbench-view" hidden></main>
     <main class="timetable" id="timetable-view" hidden></main>
     <main class="deals" id="deals-view" hidden></main>
@@ -111,15 +132,63 @@
   </div>
 </div>
 
+<dialog id="campus-panel" aria-labelledby="day-title">
+  <div class="dialog-head"><h2 id="day-title">今日安排</h2><button class="icon-btn" type="button" data-close aria-label="关闭日程">×</button></div>
+  <div id="day-body"></div>
+  <div class="dialog-foot" id="day-actions"></div>
+</dialog>
+<dialog id="image-panel" aria-labelledby="image-title">
+  <div class="dialog-head"><h2 id="image-title">截图导入课表</h2><button class="icon-btn" type="button" data-close aria-label="关闭导入">×</button></div>
+  <div id="image-choose">
+    <p class="muted">保留星期和节次，裁掉姓名、学号等个人信息。</p>
+    <input type="file" accept="image/png,image/jpeg,image/webp" id="image-file" hidden />
+    <button type="button" id="image-drop">
+      <span><svg class="icon"><use href="/icons.svg#scan"/></svg><b>选择课表截图</b><small>也可以拖放或直接粘贴 · PNG、JPG、WebP</small></span>
+      <img id="image-preview" alt="所选课表截图，点击更换" hidden />
+    </button>
+    <div class="image-target"><button class="text-link" id="image-model" type="button">选择视觉模型</button><span id="image-notice"></span></div>
+  </div>
+  <div id="image-review" hidden>
+    <p class="muted">请核对每一行，尤其是单双周和节次。只会合并新增课程，不会覆盖原有课程。</p>
+    <details><summary>对照原图</summary><img id="image-reference" alt="原始课表截图" /></details>
+    <div id="image-term" hidden>
+      <label class="field">开学日期（第一周周一）<input id="image-start" type="date" required /></label>
+      <label class="field">总周数<input type="number" id="image-weeks" min="1" max="30" value="16" required /></label>
+    </div>
+    <div id="image-courses"></div>
+    <button class="text-link" type="button" id="image-add">＋ 添加一行</button>
+  </div>
+  <div role="status" id="image-status"></div>
+  <div class="dialog-foot">
+    <button type="button" class="btn ghost" id="image-manual">手动添加</button>
+    <button type="button" class="btn ghost" id="image-back" hidden>重新选图</button>
+    <button type="button" class="btn" id="image-read" disabled>开始识别</button>
+    <button type="button" class="btn" id="image-save" hidden disabled>合并导入</button>
+  </div>
+</dialog>
+<dialog id="market-panel" aria-labelledby="market-title"></dialog>
+<dialog id="path-panel" aria-labelledby="path-title">
+  <form id="path-form">
+    <div class="dialog-head"><h2 id="path-title">引用工作区文件或目录</h2><button type="button" class="icon-btn" data-close aria-label="关闭文件引用" title="关闭">×</button></div>
+    <label class="field">相对路径<input id="ref-path" placeholder="如 notes/高数复习.md" required maxlength="240" /></label>
+    <p class="model-hint">只把路径写进任务，不上传附件。实际读取受工作区权限限制。</p>
+    <div class="dialog-foot"><button class="btn ghost" type="button" data-close>取消</button><button class="btn" type="submit">添加引用</button></div>
+  </form>
+</dialog>
 <dialog id="model-panel" aria-labelledby="model-title">
   <form id="model-form">
     <div class="dialog-head"><h2 id="model-title">模型设置</h2><button class="icon-btn" type="button" data-close aria-label="关闭模型设置">×</button></div>
-    <label class="field">模型服务<select id="model-select" aria-label="选择底层模型" required></select></label>
+    <select id="model-select" aria-label="选择底层模型" required hidden></select>
+    <div id="model-choices" aria-label="模型服务"></div>
     <p class="model-hint" id="model-hint"></p>
+    <details id="model-advanced"><summary>自定义模型参数</summary>
     <label class="field" id="model-field">模型 ID<input id="model-id" type="text" list="model-options" autocomplete="off" placeholder="留空使用默认模型" /></label>
     <datalist id="model-options"></datalist>
     <label class="field" id="url-field" hidden>API 地址<input id="base-url" type="url" pattern="https?://.+" title="请输入 http 或 https 地址" autocomplete="off" placeholder="http://127.0.0.1:11434/v1" /></label>
-    <div class="dialog-foot"><button class="btn ghost" data-close type="button">取消</button><button class="btn" type="submit">应用</button></div>
+    <label id="stream-label" hidden><input type="checkbox" id="stream-setting" checked />边生成边显示 <small>服务不支持流式回复时可关闭</small></label>
+    </details>
+    <div id="model-test-result" role="status"></div>
+    <div class="dialog-foot"><button class="btn ghost" id="model-test" type="button" hidden title="向所选服务发送一句测试消息，可能消耗少量额度">测试连接</button><button class="btn ghost" data-close type="button">取消</button><button class="btn" type="submit">应用</button></div>
   </form>
 </dialog>
 <dialog id="skill-panel" aria-labelledby="skill-title">
@@ -157,6 +226,12 @@
   <div class="drawer-body" id="drawer-body"></div>
 </dialog>
 <script src="/run-monitor.js"></script>
+<script src="/campus.js"></script>
+<script src="/image-import.js"></script>
+<script src="/replies.js"></script>
+<script src="/composer.js"></script>
+<script src="/market-creator.js"></script>
+<script src="/market.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

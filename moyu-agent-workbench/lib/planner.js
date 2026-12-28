@@ -48,7 +48,7 @@ function normalizePlannedSteps(rawSteps, { maxSteps = 20, idOffset = 0 } = {}) {
 }
 
 function toolCatalogForPrompt() {
-  return listTools().map((t) => ({
+  return listTools().filter(t => t.kind !== 'mcp').map((t) => ({
     name: t.name, desc: t.desc, kind: t.kind, risk: t.risk,
     sideEffect: t.sideEffect, requiresApproval: t.requiresApproval,
     inputSchema: t.inputSchema, output: t.output,

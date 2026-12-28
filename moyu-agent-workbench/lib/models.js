@@ -9,6 +9,7 @@
  * 安全：api_key 只从环境变量读取名字（profile 里存 ref/env），绝不落盘、绝不进日志。
  */
 
+const { readCompletion } = require('./chat-stream');
 const { mockLoopTurn } = require('./mock-loop');
 
 const PRESETS = {
@@ -153,7 +154,7 @@ function makeProvider({ preset, baseUrl, model, apiKey }) {
     return { id: 'mock', label: PRESETS.mock.label, model: PRESETS.mock.model, mock: true, chat: mockChat, listPresets };
   }
 
-  async function chat(messages, { temperature = 0.7, timeoutMs = 15000, signal } = {}) {
+  async function chat(messages, { temperature = 0.7, timeoutMs = 15000, signal, onPreview } = {}) {
     const ctrl = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
@@ -170,9 +171,12 @@ function makeProvider({ preset, baseUrl, model, apiKey }) {
           // 本地 Ollama 无 key：不发空 Authorization，避免个别兼容层误判。
           ...(key ? { 'Authorization': 'Bearer ' + key } : {}),
         },
-        body: JSON.stringify({ model: name, messages, temperature, stream: false }),
+        body: JSON.stringify({ model: name, messages, temperature, stream: !!onPreview }),
         signal: ctrl.signal,
       });
+      if (resp.ok && onPreview && /text\/event-stream/i.test(resp.headers?.get('content-type') || '')) {
+        return await readCompletion(resp.body, onPreview, name);
+      }
       const text = await resp.text();
       if (!resp.ok) {
         let msg = text.slice(0, 300);
@@ -213,9 +217,14 @@ async function mockChat(messages, opts = {}) {
   // 通用 agent loop 脚本化输出：按 observation 轮次返回 action/final，
   // 保证 loop/skill/expert 测试与 eval 离线可跑（真实模型走同一 JSON 协议）。
   if (/通用 agent loop/.test(sys)) {
-    const goalMsg = messages.find((m) => m.role === 'user' && /^目标：/.test(m.content || ''));
+    const goalMsg = [...messages].reverse().find((m) => m.role === 'user' && /^目标：/.test(m.content || ''));
     const goal = goalMsg ? goalMsg.content.replace(/^目标：/, '') : last;
-    const turn = mockLoopTurn(goal, last, sys.includes('\n专家角色：'));
+    const previous = messages[messages.indexOf(goalMsg) - 2];
+    const askingBack = /^(?:我)?(?:刚刚|刚才|上一条|上次)(?:问|说)(?:的|过|了)?(?:是)?什么[啊吗？?。]*$/.test(goal.trim());
+    const local = last === goalMsg?.content && (askingBack
+      ? previous?.role === 'user' ? `你刚才说的是：「${previous.content}」` : '这段对话里还没有上一条消息。'
+      : require('./campus').answer(goal));
+    const turn = local ? { final: { answer: local } } : mockLoopTurn(goal, last, sys.includes('\n专家角色：'));
     return { content: JSON.stringify(turn), model: PRESETS.mock.model, usage: { total_tokens: 0 } };
   }
   // 规划型调用（planner）：返回与默认安全链等价的结构化计划

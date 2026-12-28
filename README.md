@@ -1,288 +1,159 @@
-# 摸鱼Agent工作台
+<p align="center">
+  <img src="moyu-agent-workbench/public/nap.svg" width="120" alt="摸仔趴在课本上打盹">
+</p>
 
-本地 Web UI + Agent 运行时：把**课程表**与**刷课 / 作业 / 毕设竞赛**四类学生事务放进同一个工作台。
-零依赖 Node 后端 + 原生前端，可替换大模型，默认离线 mock；所有自动化都保留人工门禁。
+<h1 align="center">摸鱼 Agent 工作台</h1>
 
-## 快速开始
+<p align="center">
+  <strong>摸鱼 Agent —— 认真处理琐事，理直气壮摸鱼。</strong><br>
+  <strong>Less busywork. More free time.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/starve001/Slacking-Off-Workbench/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/version-v0.5.0-6f42c1" alt="version"></a>
+  <img src="https://img.shields.io/badge/Node.js-%3E%3D18-339933?logo=nodedotjs&logoColor=white" alt="Node.js >= 18">
+  <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0">
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="platform">
+</p>
+
+<p align="center">
+  <a href="README.en.md">English</a> ·
+  <a href="moyu-agent-workbench/README.md">使用与 API 说明</a> ·
+  <a href="moyu-agent-workbench/docs/market.md">资源市场文档</a> ·
+  <a href="CHANGELOG.md">更新日志</a> ·
+  <a href="SECURITY.md">安全与隐私</a>
+</p>
+
+专为**中国大学生**设计的本地优先（local-first）开源 AI 校园助手，版本 **v0.5.0**（资源市场与聊天体验升级）。它把每周课表、作业截止时间和 AI 对话工作台放在一起，帮助你在学业与休息之间安排时间。课程表、今日安排与摸鱼指数在本机计算，不配置大模型也能使用；界面语言为简体中文。
+
+![校园首页、摸鱼指数、今日规划和截止提醒演示（示例课表与作业）](assets/campus-demo.gif)
+
+## 五大核心特色
+
+1. **AI 多轮对话**
+   - 简洁的一体化圆角输入框（ChatGPT / WorkBuddy 风格），支持多轮上下文记忆、流式输出、Markdown 渲染与代码高亮/复制。
+   - `@` 引用工作区相对路径或记忆，`/` 挂载技能与快捷指令（如 `/market`），支持专家 Agent 选择、模型选择与连接测试、浏览器语音输入和运行状态指示。
+   - `Enter` 直接发送（不弹重复生成确认），`Shift + Enter` 换行；模型服务返回 503 时给出友好提示。适配移动端与深浅色主题。文件写入、命令和 MCP 调用仍需审批。
+2. **智能校园首页**
+   - 根据本机课表、当前时间与作业截止时间动态生成首页，展示今日安排、空闲窗口与学习/休息规划（避开课程并预留课前通勤），提供作业截止提醒。
+   - 侧边栏收拢为「我的校园」与「工具箱」，内置小黑猫「摸仔」品牌标志。
+3. **摸鱼指数**
+   - 基于可用空闲与待办压力计算今日摸鱼指数，并展示计算与扣分依据（点击「今日安排」即可查看）。全部由本机规则计算，不把课表上传到模型服务。
+4. **课表截图导入**
+   - 支持选择、拖拽或粘贴课表截图；选择视觉模型后点击「开始识别」才会把图片发给所选服务商。
+   - 识别结果先进入可编辑预览，核对星期、节次与单双周并通过课程冲突检测后再合并。也可手动添加课程或导入/导出 ICS 日历。
+5. **统一资源市场（本机版）**
+   - 管理四类资源：**Agent 智能专家、Skill 技能、工作台场景组合、MCP 外部连接器**；内置 9 项校园预置资源。
+   - 支持发现、搜索、分类与筛选、资源详情与权限查看、「我的资源库」与「创作者中心」；实现**安装与启用分离**、依赖关系管理、停用与卸载、版本升级与重新授权、高风险权限单独确认、Agent 运行权限隔离。
+   - MCP 仅连接自备的本机回环服务，按工具开关并逐次审批，令牌只保存在本机服务进程内存。创作者可保存草稿、提交审核、更新或下架；审核与举报处理仅由本机审核员执行。
+   - **说明：v0.5.0 的资源市场仅是本机版市场，发布、审核、评价和举报均在本机生效，尚未上线公共在线市场或云端分发服务。** 详见[资源市场使用文档](moyu-agent-workbench/docs/market.md)。
+
+## 产品界面截图
+
+以下截图均使用内置示例课表与作业数据，不含个人真实信息：
+
+| 智能校园首页（浅色主题） | 一体化输入框（深色主题） |
+| :---: | :---: |
+| ![智能校园首页](assets/campus-home.png) | ![一体化聊天输入框](assets/chat-composer.png) |
+| **统一资源市场（本机版）** | **移动端适配** |
+| ![本机资源市场](assets/marketplace.png) | ![移动端界面](assets/mobile-preview.png) |
+
+## 三分钟快速上手
+
+**环境要求**：Node.js **18 或以上**（浏览器自动化部分能力需 Node 22+）。Web 版运行零依赖，不需要先执行 `npm install`。
 
 ```bash
-cd moyu-agent-workbench
-npm start           # 在浏览器中打开 http://127.0.0.1:3080
-npm test            # 运行 Node 回归测试（零依赖）
+git clone https://github.com/starve001/Slacking-Off-Workbench.git
+cd Slacking-Off-Workbench/moyu-agent-workbench
+npm start
 ```
 
-首页默认是**本地模拟**，用于测试工作流。点聊天页左上角的模型名称可改用本地 Ollama 或其他已配置的模型。`Ctrl/⌘ + K` 搜索历史会话，`Alt + N` 新建会话。详见[工作台使用说明](moyu-agent-workbench/README.md#页面)。
+1. **打开工作台**：浏览器访问 `http://127.0.0.1:3080`。
+   - 使用打包运行包时：解压 `moyu-agent-workbench-v0.5.0.zip` 后，Windows 直接双击 `start.bat`（macOS/Linux 执行 `./start.sh`）。本地执行 `npm run build:zip` 可生成该压缩包。
+2. **录入课表与作业**：在「我的校园 → 课程表」设置第一周周一，手动添加课程或导入 ICS；也可在聊天页粘贴课表截图并选择视觉模型识别，核对合并后再在「作业清单」添加作业与截止时间。
+3. **看规划与体验对话**：回到首页查看摸鱼指数、「今日安排」和「帮我规划」；默认是离线的「本地模拟」，点输入框右下角的模型名称可切换模型并测试连接。输入 `/market` 打开资源市场，试试安装「实验报告工作台」（安装依赖 → 查看权限并启用 → 点「去使用」，确认示例后由你按 `Enter` 发送）。
 
-## 现在能做什么
+键盘速查：`@` 添加引用，`/` 打开技能与快捷指令，`↑`/`↓` 选择，`Enter` 或 `Tab` 确定，`Esc` 收起，`Shift + Enter` 换行，`Ctrl/⌘ + K` 搜索会话，`Alt + N` 新建会话。`@` 引用的是工作区相对路径，不是直接上传文件。
 
-- **课程表**：7 天 × 节次的周视图，单双周、时间冲突检测、当前/下一节课、连续空闲窗口；支持 ICS 日历导入导出、今日摘要与上课提醒。
+## 模型配置说明
+
+默认使用 `mock`（本地模拟）离线预设，不联网、不消耗任何 API Key。接入真实模型有两种方式：
+
+- **本机 Ollama（离线、免 Key）**：安装 Ollama 后执行 `ollama pull qwen2.5:7b` 并启动 Ollama，再在模型选择器中选择「本地 Ollama」，点「测试连接」通过后应用。
+- **云端 OpenAI 兼容服务**：API Key **只从启动服务端进程时的环境变量读取**，不写入配置文件、不进日志、不保存在浏览器中。在运行 `npm start` 的同一终端先设置对应环境变量：
+
+  | 预设服务商 | 环境变量名 | 默认模型示例 |
+  | --- | --- | --- |
+  | 腾讯混元 Hy4 / 混元 | `HUNYUAN_API_KEY` | `hunyuan-turbo` |
+  | 智谱 GLM | `ZHIPU_API_KEY` | `glm-4-flash` |
+  | 硅基流动 | `SILICONFLOW_API_KEY` | `Qwen/Qwen2.5-7B-Instruct` |
+  | 火山方舟 / 豆包 | `ARK_API_KEY` | `doubao-seed-1-6-lite-251015` |
+  | 阿里云百炼 / 通义千问 | `DASHSCOPE_API_KEY` | `qwen-plus` |
+  | DeepSeek | `DEEPSEEK_API_KEY` | `deepseek-chat` |
+  | Moonshot / Kimi | `MOONSHOT_API_KEY` | `kimi-k2.5` |
+  | 自定义 OpenAI 兼容端点 | `CUSTOM_API_KEY` | 自行填写模型名 |
+
+  Windows PowerShell 示例（仅对当前终端会话生效）：
+
+  ```powershell
+  $env:ZHIPU_API_KEY = "在这里填入你的 Key"
+  npm start
+  ```
+
+  模型 ID 与免费额度以各服务商控制台为准（火山方舟等需先在控制台开通对应模型）。自定义远程端点默认不附带 Key，以防凭据外泄。设置环境变量后重启服务并在模型选择器中点击「测试连接」；切换模型或服务地址不会带入旧问答上下文。
+
+## 项目目录结构
+
+```text
+Slacking-Off-Workbench/
+├── moyu-agent-workbench/        # 核心应用（零运行时依赖的 Node.js 服务 + 原生前端）
+│   ├── server.js                # 本地 HTTP/SSE 服务与审批门（默认 127.0.0.1:3080）
+│   ├── lib/                     # Agent 循环、多轮对话、流式输出、模型适配、市场、课表与规划
+│   ├── public/                  # 前端页面、小黑猫 Logo（nap.svg）、输入框、首页与市场脚本样式
+│   ├── config/  skills/  data/  # 配置、内置技能与示例档案（不含个人 local 数据）
+│   ├── docs/market.md           # 本机资源市场详细文档
+│   ├── scripts/build-zip.js     # 零依赖 ZIP 打包脚本（生成 start.bat / start.sh）
+│   ├── test/  eval/             # Node 单元/集成测试与任务级 Agent 评估
+│   ├── desktop/                 # Electron 桌面壳（可选 devDependency）
+│   └── package.json             # 应用版本与 npm 脚本
+├── assets/                      # README 演示 GIF 与产品截图（均使用示例数据）
+├── references/                  # 独立的实验报告 notebook 工作流说明（非 Web 工作台入口）
+├── scripts/  tests/             # 根仓库 Python 工具（notebook/LMS）与 pytest 测试
+├── designs/  evals/  examples/  # 落地架构设计文档、评测数据与示例
+├── SKILL.md                     # 仓库根实验报告技能母版（Agent 技能注册来源之一）
+├── ATTRIBUTION.md               # 开源参考与来源声明
+├── SECURITY.md  LICENSE         # 安全策略与 Apache-2.0 许可证
+├── README.md  README.en.md      # 中英文项目首页
+└── CHANGELOG.md                 # 历史版本更新日志
+```
+
+## 更多校园与工具能力
+
+- **学习通课程**：本地管理自己录入/导入的课程与作业（截止统计、状态与分数、JSON 导入导出、打开官方课程页）；不接收账号密码/cookie，不登录、不抓取学习通，不自动刷课、答题或提交作业。
 - **刷课执行台**：平台识别、进度机、断点续跑、验证码转人工；只推进度、不改成绩、不产证书。
-- **作业执行台**：notebook 九步 SOP、占位与隐私检查、结论与输出可追溯。
-- **毕设 / 竞赛**：Claim / 证据驱动、数字冻结、引用完整性、独立审计。
-- **学习通课程**：本地管理自己录入/导入的课程与作业（截止提醒统计、状态与分数、JSON 导入导出、打开官方课程页）；不接收账号密码/cookie，不登录、不抓取学习通，不自动刷课/答题/提交作业，提交由本人操作。
-- **找羊毛**：只读巡查 V2EX 优惠信息、爱Q生活网、什么值得买全部好价；关注关键词命中优先、新鲜度过滤、同款去重、价值打分限额展示。源被验证码/风控拦截时明确报 blocked，绝不把抓取失败说成「没有好价」；不登录、不下单、不领券。
-- **可替换模型**：10 个模型预设（混元 / 智谱 / 硅基流动 / 火山方舟 / 通义 / DeepSeek / Kimi / Ollama / 自定义 / mock）。
-- **本地安全**：Host 白名单 + Origin 校验 + 会话 token；凭据只存引用，个人课表默认不入库。
+- **作业执行台**：notebook 九步 SOP、占位与隐私检查、结论与输出可追溯（独立 notebook 工作流说明见 [`references/jupyter-lab-report.md`](references/jupyter-lab-report.md)，也可注册根 `SKILL.md` 技能）。
+- **毕设 / 竞赛**：Claim / 证据驱动、数字冻结、引用完整性与独立审计。
+- **找羊毛**：只读巡查 V2EX 优惠信息、爱Q生活网、什么值得买；关注关键词优先、新鲜度过滤、同款去重与价值打分。源被验证码/风控拦截时明确报 `blocked`，不登录、不下单、不领券。
+- **桌面窗口（可选）**：提供 Electron 壳（`npm run desktop:dev` / `npm run desktop:build`，需先 `npm install` 安装开发依赖；Web 版运行时不需要）。
 
-## 文档与入口
+## 隐私与安全说明
 
-| 位置 | 内容 |
-|---|---|
-| [`moyu-agent-workbench/`](moyu-agent-workbench/) | 工作台源码、运行说明、API 与能力边界 |
-| [`designs/摸鱼Agent-四版块落地-harness-design-v2.md`](designs/摸鱼Agent-四版块落地-harness-design-v2.md) | 四版块落地架构设计（选型 / 门禁 / evaluator / 来源附录） |
-| [ATTRIBUTION.md](ATTRIBUTION.md) | 开源来源、许可、快照日期与 vendoring 状态 |
+- **本地回环优先**：默认仅监听 `127.0.0.1`，具备 Host 白名单、Origin 校验、会话 token 与 CSP 等安全响应头。请勿将服务直接暴露到公网。
+- **凭据不落盘**：模型 API Key 仅从服务端环境变量读取；MCP 令牌只保存在本机服务进程内存，不写入市场记录。自定义文件路径、工作区路径受沙箱边界保护，密钥文件拒读拒写，`.git` 禁写。
+- **副作用需审批**：写文件、运行命令、MCP 工具调用与高风险权限申请均需人工批准，并按动作参数摘要绑定审批。
+- **个人数据隔离**：个人档案、课表、市场记录与运行轨迹（如 `profile.json`、`data/timetable.json`、`*.local.json`、`runs/`、`browser-profile/`、`.env*`）均已在 `.gitignore` 中排除，不应提交到仓库。
+- **截图隐私提醒**：课表截图识别只有在点击「开始识别」后才会发送至所选模型服务商；发送前请裁剪学号、姓名等个人信息。漏洞与隐私问题请按 [SECURITY.md](SECURITY.md) 私下报告。
 
-> **仓库结构**：根目录保留 `jupyter-lab-report` 技能母版，`moyu-agent-workbench/` 是本地 Web 工作台；两者共享门禁与脱敏原则，但入口和运行方式不同。
-> 下方保留母版「作业 notebook 工作流」的完整文档——工作台是与其并列的新增目录，不改动母版的 `SKILL.md`、脚本与档案结构。
+## 后续开发路线图（规划）
 
----
+以下为后续探索方向，**不是 v0.5.0 已交付的能力承诺**：
 
-## jupyter-lab-report
+- 群通知与作业截图提取待办（经确认后写入作业清单）。
+- 课程资料复习与错题回顾工作台。
+- 桌面系统通知与上课提醒增强。
+- 本地数据备份与恢复导出。
+- 更远期的跨设备同步或社区资源分发方案评估（当前资源市场保持纯本机）。
 
-用于处理繁琐的实验报告的一个工作流 — 把课程实验课件（PDF / 截图 / md 讲义 + 数据集，或从 LMS 爬取）复刻成
-**自己真跑过的 `.ipynb`**，并导出**中文不乱码、带学校封面表头的 A4 PDF**，交付文件名按档案里的规则自动署名；
-需要时再把交付物**上传到 LMS 对应作业单元**（默认 dry-run、二次确认、提交后回读校验）。
+## 开源许可证与来源声明
 
-脚本是纯 CLI + 纯 Python，不依赖任何特定 agent；`nbkit.py pack` 一键打成纯净分享包（自动排除档案、个人成果与缓存）。
-
-Turn course lab handouts (PDF / screenshots / markdown, or crawled LMS pages, plus datasets) into
-**your own executed Jupyter notebook** and a **Chinese-safe A4 PDF with the school cover page**,
-with a fixed naming convention for submission — and optionally upload the deliverables to the
-corresponding LMS assignment after explicit confirmation.
-
-The workflow is machine-independent. Everything that *is* machine-specific — who is submitting,
-where the courseware lives, where deliverables go, which Python interpreter runs the notebook,
-which browser prints the PDF, the LMS account — lives in a `profile.json`. When a field is missing
-the tooling refuses to guess: it prints a standard question list so the agent asks you, then records
-the answer.
-
-### Why this exists
-
-Reproducing a lab handout is mostly bookkeeping, and the failure modes are boring but expensive:
-
-- **The notebook was never really run.** `nbconvert --execute` output is the only proof; empty
-  output cells get flagged as failures by `audit`.
-- **Silent wrong-environment execution.** `nbconvert --execute` resolves a *kernelspec name*, not an
-  interpreter. Swapping the Python that launches nbconvert does not swap the kernel. `run` registers
-  a temporary kernelspec for the interpreter in your profile, so the notebook really runs there.
-- **Chinese text turns into boxes in the PDF.** LaTeX routes drop CJK glyphs; this prints through
-  headless Chrome/Edge (Skia PDF) with a print stylesheet instead.
-- **The cover page is a template, not a one-off.** `assets/表头.docx` is the cover master: dynamic
-  fields (实验名称 / 学生姓名 / 课程名称 / 完成时间) are filled per run, fixed fields
-  (实验室 / 院系 / 专业 / 年级) are read straight from the template.
-- **Long outputs blow up the PDF.** `trim` truncates text outputs over 60 lines / 2000 chars with an
-  omission marker, so pagination stays sane while `show(50)`-style handout outputs survive intact.
-- **Long code lines get clipped on A4.** A single line has at most ~86–90 ASCII columns of printable
-  width (CJK counts double). Anything longer wraps, and long tokens are cut off at the right edge.
-  `lint` enforces ≤80 display columns per code line; `audit` records the over-wide count and
-  `pdf` / `deliver` are refused until it is 0 (`--strict-lines` makes audit itself fail). The fix is
-  always **rewrapping** (parenthesised continuations, adjacent string literals) — never truncating
-  code, cutting strings or inserting ellipses, and the print CSS never clips content.
-- **Hard-coded paths rot.** Nothing in `SKILL.md` or `nbkit.py` contains an absolute path or a
-  personal identifier.
-
-### Install
-
-```bash
-git clone <your-fork-url> && cd jupyter-lab-report
-pip install -r requirements.txt
-python scripts/nbkit.py doctor
-```
-
-`doctor` reports: interpreter, `nbformat` / `nbconvert` / `jupyter_client` / `matplotlib`,
-available CJK fonts, a usable headless browser, and profile status.
-
-Then drop the folder into your agent's skills directory (see [Agent integration](#agent-integration))
-and fill the profile once. First run asks the initialization items (初始化信息，只问这一次，写进档案):
-学号 → 姓名 → 课程名字（同时用作条目 key）→ 输出目录 → Python 解释器 → 备注（可空）→ 水印偏好;
-LMS 账号密码单独问、只写凭据文件:
-
-```bash
-python scripts/nbkit.py init \
-  --student-id 20240001 --student-name "Zhang San" \
-  --course "大数据实验" --output-dir ~/work/ml \
-  --python "$(which python3)" --note "..." --watermark-mode ask --set-default
-python scripts/nbkit.py init --course "大数据实验" --lms-user ... --lms-pass ...
-```
-
-**Share with classmates (AI-assisted install):** run `python scripts/nbkit.py pack` and send the
-zip. The recipient hands it to their agent — "按 SKILL.md 部署这个技能" — and the agent follows the
-部署 section of `SKILL.md`: verify completeness, place the folder in the skills directory, install
-dependencies, run `doctor`, then ask the recipient the initialization questions. Everyone
-fills their own profile and credential file; never send anyone yours.
-
-### Quickstart
-
-四段式：**准备 → 生产 → 验证 → 交付**。机器门禁串在中间：`audit --record` 是 `pdf` 与 `deliver` 的前提，
-人抽查 PDF（`gate set --pdf-checked`）是 `upload` 的前提。
-
-```bash
-# 一、准备
-python scripts/nbkit.py check "大数据实验"                      # 摊开本次要用的路径
-python scripts/nbkit.py asks get --course "大数据实验"           # 上次的特殊要求（预填用）
-python scripts/nbkit.py crawl <LMS-url> --course "大数据实验"    # 可选：爬课件（落 输出目录/courseware/）
-python scripts/nbkit.py cover "实验四-逻辑回归" --course "大数据实验" --json   # 封面 = 第一个 md 格
-
-# 二、生产
-python scripts/nbkit.py build cells.json draft.ipynb --course "大数据实验"
-python scripts/nbkit.py lint  draft.ipynb                      # 代码单行 ≤80 显示列（防 PDF 折行）
-python scripts/nbkit.py run   draft.ipynb --course "大数据实验" --timeout 900
-python scripts/nbkit.py trim  draft.ipynb
-
-# 三、验证
-python scripts/nbkit.py audit draft.ipynb --course "大数据实验" --exp "实验四-逻辑回归" --record
-python scripts/nbkit.py pdf   draft.ipynb --course "大数据实验" --exp "实验四-逻辑回归"
-# 人看 PDF 首页/图页/末页，确认合格后落第一道门
-python scripts/nbkit.py gate set --course "大数据实验" --exp "实验四-逻辑回归" --pdf-checked
-
-# 四、交付
-python scripts/nbkit.py deliver draft.ipynb "实验四-逻辑回归" --course "大数据实验"
-python scripts/nbkit.py upload <assignment-url> --course "大数据实验" \
-    --exp "实验四-逻辑回归" --files pdf                # dry-run：只出计划
-python scripts/nbkit.py upload --course "大数据实验" \
-    --exp "实验四-逻辑回归" --files pdf --yes          # 二次确认后提交（URL 可省）
-python scripts/nbkit.py clean --logs                   # 需要时清上传日志
-python scripts/nbkit.py pack                           # 打成分享 zip（排除档案/凭据/运行态/日志）
-```
-
-`upload` 默认永远是 dry-run：打印作业标题、URL、待传文件、现有提交和按扩展名过滤后的
-“上传/跳过”清单；只有 `--yes` 才提交，已有提交还需 `--force`。目标课程/作业只从 URL 解析，
-不硬编码课程号。如果文件已经传到 Canvas、只差提交，可用 `--file-id <id>` 恢复，避免重复上传。
-
-门禁被拒时不要绕过：它挡住的是"没真跑过 / 改了没重审 / 没人看过 PDF"这三种交付事故。
-迁移旧项目确需跳过时用 `NBKIT_GATE=off`（会打印警告，且不写 manifest）。
-
-`cells.json` is a flat cell list, which keeps the model out of ipynb JSON entirely:
-
-```json
-{"cells": [
-  {"type": "md",   "source": "<cover HTML from nbkit.py cover>"},
-  {"type": "md",   "source": "## 1. Imports"},
-  {"type": "code", "source": "import pandas as pd"}
-]}
-```
-
-### What gets asked, and when
-
-**第一次（初始化，只问这一次）：** 学号、姓名、课程名字（同时用作条目 key）、输出目录、Python 解释器、
-备注（可空）、水印偏好 → 写进档案。**LMS 账号密码单独问，写 `lms-credentials.json`，不进档案。**
-
-**每次实验（只问缺的，都不写档案）：** 实验名字（留空自动取课件页标题）、本次特殊要求（预填上次值）、
-爬取地址（已给材料就不问）、数据地址（已给数据就不问）、可选作业上传地址（记下来交付段复用）。
-日期自动用今天填封面、课件 md 自动落 `输出目录/courseware/`——这些都不问。
-
-**每次上传前（每次都问，档案只作预填）：** 交不交？交哪些（只传 PDF / PDF+ipynb）？
-`--files pdf|both` 显式选择；`courses.<k>.upload.files` 只是预填建议，不代替询问。
-
-**报错时：** 先查 `references/troubleshooting.md`，诊断→修→重跑，**最多 3 轮自主修复**；
-红线是不造数据、不擅自装包、不猜路径；修不动才带"现象 + 已试过什么"问人。
-
-### The profile
-
-The profile lives inside the skill package at `<skill>/profile.json` (path relative to the skill
-directory; `$NBKIT_PROFILE` can point elsewhere as an override). It travels with the skill — when
-you copy or upgrade the skill folder, take `profile.json` **and `lms-credentials.json`** along.
-**Never hand either to anyone**: to share the skill, run `nbkit.py pack`, which excludes the
-profile, the credential file, `runs/`, `logs/` and caches automatically.
-
-| Field | Meaning | Asked if missing |
-| --- | --- | --- |
-| `student.id`, `student.name` | signature used in deliverable filenames and the cover | yes (first run) |
-| `student.name_pinyin` | full-name pinyin, for note requests like variable renaming | on demand |
-| `deliver_pattern` | filename template, default `{id}-{name}-{exp}` | no (default) |
-| `default_course` | which entry to use when not specified | yes (first run) |
-| `courses.<k>` | entry key — same value as the course name, asked once | yes (first run) |
-| `courses.<k>.label` | course display name (cover 课程名称 fallback) | no (defaults to the key) |
-| `courses.<k>.note` | course-level note (optional) | no |
-| `courses.<k>.output_dir` | where ipynb / pdf / `data/` are written; `courseware/` is created under it | yes (first run) |
-| `courses.<k>.python` | interpreter that must run the notebook | yes (first run) |
-| `courses.<k>.lms.base` | LMS base URL | yes (first crawl/upload) |
-| `courses.<k>.lms.cred_file` | reference to the credential file (never the password itself) | written by `init` |
-| `courses.<k>.lms.course_id` | LMS course number; set automatically after one single-URL crawl, needed for `--batch` | auto / on demand |
-| `courses.<k>.upload.files` | `pdf` / `both`: **prefill suggestion** for "which files to upload" | first upload |
-| `courses.<k>.cover.course_name` | cover 课程名称 (falls back to `label`) | no |
-| `courses.<k>.kernel`, `display_name` | kernelspec written into the notebook | no (default) |
-| `tools.print_pdf.path` | Chrome/Edge binary for headless printing | no (auto-detected) |
-| `tools.notebook.max_code_line` | max display columns per code line (40–200), default **80**; CJK counts 2 | no (default) |
-
-Credentials live in `<skill>/lms-credentials.json` (`$NBKIT_CRED_FILE` overrides; chmod 600 on POSIX):
-
-```json
-{"courses": {"大数据实验": {"username": "...", "password": "..."}}}
-```
-
-Old profiles that still keep `lms.username` / `lms.password` inline: run
-`python scripts/nbkit.py migrate-credentials` (idempotent; writes and re-reads the credential file
-first, then strips the plaintext; never prints or backs up the secrets).
-
-Copy `profile.example.json` to `profile.json` (in the skill folder) and edit, or use `init` / `set`
-(`set` deep-merges, so single fields are one-liners). `deliver` refuses to overwrite an existing
-deliverable unless you pass `--force`.
-
-### Runtime state, gates and logs
-
-| Path | What | Tracked? |
-| --- | --- | --- |
-| `runs/<course>/<exp>.json` | manifest: audit PASS + `source_sha256`, PDF record + `checked`, delivered path, upload URL, `fixes[]` | gitignored, excluded from pack |
-| `runs/<course>/last_asks.json` | last per-experiment answers, used only as prefill | gitignored, excluded from pack |
-| `logs/upload.jsonl` | upload metadata: `dryrun` / `refuse` / `submit` / `verify`; filenames only, never credentials, cookies or tokens; rotates at 512 KB or 500 lines | gitignored, excluded from pack |
-
-Gates: `deliver` and `pdf` require an audit PASS whose `source_sha256` still matches the notebook;
-`upload` additionally requires the human PDF check (`gate set --pdf-checked`). Re-printing a PDF
-resets `checked` on purpose.
-
-### Agent integration
-
-`SKILL.md` follows the widely used skill convention (frontmatter `name` + `description`, body of
-instructions). The CLI is plain `python scripts/nbkit.py ...`, and the Python API is plain imports —
-no agent-specific tool is required, so the same folder works for:
-
-| Agent | Where to put it |
-| --- | --- |
-| Claude Code | `~/.claude/skills/jupyter-lab-report/` |
-| Codex CLI | `~/.codex/skills/jupyter-lab-report/` |
-| Qoder | `~/.agents/skills/jupyter-lab-report/` |
-| Cursor / anything else | keep the folder anywhere and point a rules file at `SKILL.md` |
-
-Naming: the directory name is the skill's identity — keep it equal to the frontmatter `name`
-(default `jupyter-lab-report`) so every agent discovers it reliably; to rename, change both
-together. Nothing in the scripts hard-codes the name, so any matched pair works.
-
-Prompting in another language works: the `description` carries both Chinese and English trigger
-phrases. The instruction body is Chinese because the workflow (courseware reproduction, student-ID
-filename signatures, oral defence) is a Chinese-classroom one; contributions that translate it are
-welcome.
-
-### Layout
-
-```
-SKILL.md                    the workflow (Chinese), four stages: 准备 → 生产 → 验证 → 交付
-README.md                   this file
-profile.example.json        template; copy to profile.json (same folder)
-lms-credentials.json        LMS username/password per course (gitignored, never packed)
-assets/表头.docx             cover master (school logo + fixed fields)
-scripts/nbkit.py            CLI + Python API, no personal data, no absolute paths
-scripts/lms_client.py       shared LMS client: login / CSRF / form / API / credential file
-scripts/crawl_lms.py        LMS crawler (single URL or --batch; course id from profile)
-scripts/upload_lms.py       LMS upload client (inspect / preflight / submit / verify)
-runs/<course>/              manifest (<exp>.json) + last_asks.json (gitignored, never packed)
-logs/upload.jsonl           upload metadata log, no credentials (gitignored, never packed)
-tests/test_upload_lms.py    offline unit tests for parsing, filtering and submit gates
-tests/test_lms_client.py    offline unit tests for credential file + HTML extraction
-tests/test_nbkit_gates.py   offline unit tests for manifest gates, migration, logs, pack
-references/
-  ask-user-checklist.md     exact questions, in order, plus what not to ask
-  troubleshooting.md        known errors: symptom → cause → fix (check first, append new ones)
-  pdf-and-fonts.md          why browser printing, CJK fonts, page-break CSS, first gate
-  lms-credentials-and-logs.md  credential file, migration, log fields, pack exclusions
-  course-branch-example.md  how to document a course that differs from the norm
-evals/evals.json            behaviour checks, including the ask-first and gate contracts
-```
-
-### Contributing
-
-Two rules keep it portable: (1) no absolute path or personal identifier in any tracked file except
-`profile.example.json` placeholders; (2) new environment knowledge goes into the profile or
-`references/`, never into `SKILL.md`'s flow.
-
-Licensed under the Apache License, Version 2.0 — see [LICENSE](LICENSE).
+本项目基于 [Apache License 2.0](LICENSE) 开源。开源项目的选型参考、适配器契约与来源归属见 [ATTRIBUTION.md](ATTRIBUTION.md)；仓库根 notebook 工作流源自 Apache-2.0 许可的实验报告技能母版（[CHANGELOG.md](CHANGELOG.md) 记录各版本演进）。

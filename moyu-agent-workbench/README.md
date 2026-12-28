@@ -1,6 +1,6 @@
 # 摸鱼Agent工作台
 
-一个**本地通用 AI agent**（定位对标 Claude / Qoder / DeepSeek Harness 类 coding/general agent）：模型在工具调用循环里自主完成目标——读写工作区文件、搜索代码、执行命令（需审批）、抓网页、加载 skill 指令、委派专家子 agent——同时带动作级审批、预算、取消、断点续跑与全程 trace。另含课程表、找羊毛、学习通课程等学生事务版块与 jev 回复工作流。
+面向大学生的**本地校园助手与 AI 工作台**。课程表、作业清单和今日规划可离线使用。接入模型后，可连续提问、引用工作区资料、让专家和技能协作；文件写入、命令和 MCP 调用仍需审批。先试试[本机资源市场](docs/market.md)里的「实验报告工作台」或「考前冲刺台」。
 
 形态为「本地 Web UI + 后端运行时」，零依赖：
 - ✅ 零依赖（Node 内置 http，不需要 `npm install`）
@@ -15,11 +15,11 @@
 - ✅ **桌面窗口版**：Electron 壳（`desktop/main.js`，devDependency；内嵌服务、单实例、窗口状态记忆），`npm run desktop:dev` 开发运行、`npm run desktop:build` 打 Windows 安装包/便携版
 - ❌ 不自动发送消息、不碰支付、不接真实聊天软件；屏幕读取因安全策略禁用
 - ❌ 不登录教务系统、不爬取、不代抢课；课程表数据只存本机
-- ❌ API key 只从服务端环境变量读取，不落盘、不经过前端
+- 模型 API key 只从服务端环境变量读取；MCP 令牌由用户在连接面板单独填写，保存在本机服务进程内存
 
 ## 下载与运行（压缩包 / exe）
 
-当前版本 **v0.3.0**，更新内容见仓库根 [CHANGELOG.md](../CHANGELOG.md)。
+发布版本号见 [package.json](package.json)，开发中功能和发布记录见仓库根 [CHANGELOG.md](../CHANGELOG.md)。
 
 - **Windows exe（免安装）**：下载 `moyu-agent-workbench.exe` 双击运行，会自动打开浏览器到 http://127.0.0.1:3080 。数据（`runs/`、`data/`）保存在 **exe 同目录**，删 exe 前先备份该目录。exe 未做代码签名，首次运行 Windows SmartScreen 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」即可；介意的话用下面的压缩包源码版。`MOYU_NO_OPEN=1` 可关自动打开浏览器，`MOYU_DATA_DIR=<目录>` 可改数据目录，`MOYU_PORT` 改端口。
 - **压缩包（源码版）**：解压 `moyu-agent-workbench-v<版本>.zip`，Windows 双击 `start.bat`，macOS/Linux 执行 `./start.sh`（需 Node.js 18+），浏览器打开 http://127.0.0.1:3080 。
@@ -34,7 +34,7 @@ npm run desktop:dev  # 开发运行桌面窗口
 npm run desktop:build # 打 Windows 包（NSIS 安装包 + portable 便携版，产物 dist-desktop/）
 ```
 
-桌面壳内嵌启动本地服务（随机回环端口），窗口加载本地 UI；单实例锁、窗口大小/位置记忆、外部链接用系统浏览器打开、`contextIsolation` 开/`nodeIntegration` 关。数据存在系统用户数据目录（`userData/data`，agent 工作区 `userData/workspace`），与 exe/zip 形态互不影响。体积说明：Electron 内置 Chromium，安装包约 80–150MB——这是桌面窗口的固有成本；介意体积用 exe（约 56MB）或 zip 源码版（约 243KB）。在 Linux 上 portable 便携版可直接交叉构建（约 74MB，已验证）；NSIS 安装包需要 wine 或 Windows，无 wine 时用 GitHub Actions windows runner 构建，workflow 模板见 `docs/release.md`。
+桌面壳内嵌启动本地服务（随机回环端口），窗口加载本地 UI；单实例锁、窗口大小/位置记忆、外部链接用系统浏览器打开、`contextIsolation` 开/`nodeIntegration` 关。数据存在系统用户数据目录（`userData/data`，agent 工作区 `userData/workspace`），与 exe/zip 形态互不影响。体积说明：Electron 内置 Chromium，安装包约 80–150MB——这是桌面窗口的固有成本；介意体积用 exe（约 56MB）或 zip 源码版。在 Linux 上 portable 便携版可直接交叉构建（约 74MB，已验证）；NSIS 安装包需要 wine 或 Windows，无 wine 时用 GitHub Actions windows runner 构建，workflow 模板见 `docs/release.md`。
 
 ## 浏览器自动化（browser.* 工具）
 
@@ -81,31 +81,44 @@ npm start
 
 ```bash
 npm test
-npm run eval   # 任务级 eval（14 例，mock 离线跑完整 run；不进 npm test）
+npm run eval   # 任务级 eval（15 例，mock 离线跑完整 run；不进 npm test）
 ```
 
 测试在独立端口拉起真实 server 子进程，覆盖访问控制、审批凭证、方案数据与计划生成，结束后自动清理，无需手动启动服务。
 
+## 校园首页
+
+- **今日安排**：在「我的校园」或新会话快捷入口查看今天的课程、未交作业与摸鱼指数。点「怎么算的」看课程数、待交量、截止压力、预计工作量四项扣分。没有完整课表时不显示分数，也不会宣称全天有空。首页每分钟重算，回到前台或修改数据后刷新。
+- **帮我规划**：仅按本机 07:00–23:00 计算；每节课前留 10 分钟，优先安排 24 小时内到期、再安排已逾期的作业。待做按 45 分钟、进行中按 25 分钟估算。时间不够会单列提示。未计入临时活动、通勤差异和吃饭等安排，不会自动写日历。
+- **本地提问**：在「本地模拟」里试试「我现在能摸鱼多久？」「这周哪天最闲？」「我下午有没有时间出去？」「帮我规划今天」。这是有限的本地问法，切换真实模型后不会自动把课表和作业发给模型。
+- **截图读课表**：点「课程表 → 截图导入」，或在聊天页粘贴/拖入 PNG、JPEG、WebP 截图。原图上限 16 MB，浏览器在本机缩放、重编码后预览。选用支持图片输入的兼容模型，核对界面上的目标地址，主动点「开始识别」才发送，可能消耗额度。工作台不保存截图；服务方的数据政策另计。没有视觉模型仍可用手工、JSON 或 ICS 录入。
+- **识别后核对**：模型不直接写课表。在可编辑表单中与原图对照，补齐空白、纠正节次和单双周；首次导入须填写开学日期及总周数。只支持合并，冲突、超出总周数或其他页面改动课表时不写入。示例课表须先清除示例课程。人工核对仍是必要步骤。
+
 ## 页面
 
-- **发送**：点快捷任务只会填入草稿，「接入大模型」只打开模型设置。按一次 `Enter` 或点击发送按钮即可提交，`Shift + Enter` 换行。创建失败时保留输入，不会自动重试。
+- **发送**：首页快捷按钮打开相应日程或工具，回复工作流的示例只填入草稿。按一次 `Enter` 或点击发送按钮即可提交，`Shift + Enter` 换行。创建失败时保留输入，不会自动重试。
 - **会话**：`Ctrl + K`（macOS `⌘ + K`）按任务标题预览或编号搜索，`Alt + N` 新建会话。切换会话只停止观察，已提交的任务仍在后台运行，打开历史可以继续查看、批准或取消。关闭页面不会保存未发送的草稿。
+- **连续问答**：通用 Agent 使用本地进程内问答缓存（每轮 30 分钟，最多 100 条）。仅将同一会话、相同模型 ID 和服务地址的最近 8 轮有效问答作为背景，总计最多 16,000 个字符。不会继承审批、原始工具记录或其他会话内容。进程重启、缓存过期或删除历史后，不使用脱敏摘要冒充上下文。长期记忆仍是独立选项。
+- **回复展示**：支持逐步预览兼容服务流出的 `final.answer` 正文；最终用结构化结果替换。支持标题、列表、引用、粗体、表格、代码块等基础 Markdown，不执行回复中的 HTML。「编辑问题」回填草稿，不修改历史；「运行详情」按服务返回情况显示 Token 数量和带入轮数。模型设置可关闭流式输出；「测试连接」发送一条短消息，可能消耗少量额度，不验证读图能力。
 - **本地模拟**：默认由内置的 `mock-echo` 按规则回复，不是大模型。问候、身份问题和未识别的请求不会触发工具。可试「查看工作区」「有哪些可用技能」或「写一个演示文件」。工具会在本机实际执行，写文件需确认。
-- **模型**：点击聊天页左上角的「本地模拟」、首页「接入大模型」或消息下方「切换模型」。自定义服务需填写模型 ID 与接口地址。点击「应用」生效，取消不会更改当前选择。模型配置只在当前页面生效，刷新恢复本地模拟；主题、模式、专家和技能偏好单独保存在浏览器中。
-- **工具**：点输入框左下角的「＋ 工具」选择专家、预载技能或打开高级选项，右下角切换运行模式。点击回复下方的复制图标可复制正文；展开「运行详情」可查看任务编号、工具步骤和执行记录。
+- **模型**：点击输入框右下角的「本地模拟」、首页「接入大模型」或消息下方「切换模型」。自定义服务需填写模型 ID 与接口地址。点击「应用」生效，取消不会更改当前选择。模型配置只在当前页面生效，刷新恢复本地模拟；主题、模式、专家和技能偏好单独保存在浏览器中。
+- **工具栏**：从左至右依次是 `＋`（引用、课表截图、高级运行选项）、圆圈感叹号（审批与资源权限）、专家、运行模式、技能；右边是状态圆环、模型、语音和发送。麦克风依赖浏览器语音识别，可能使用在线服务，不支持时可继续打字。点击回复下方的复制图标可复制正文；展开「运行详情」可查看任务编号、工具步骤和执行记录。
+- **添加上下文**：行首或空白后输入 `@`，选最近引用、输入工作区相对路径，或开启相关记忆。每个文件或目录只以 `参考文件：notes/复习.md` 的形式加入问题；不会自动上传文件。点击标签可移除。识别课表请用 `＋` 中的截图入口。
+- **技能与指令**：输入 `/` 后继续输入名称筛选，方向键选择，`Enter` 或 `Tab` 确定，`Esc` 退出。`/mode` 切换模式、`/expert` 选择专家、`/new` 新建会话、`/clear` 清空输入和文件引用、`/market` 打开资源市场。候选面板打开时，回车先选中候选，不会发出消息。
 - **导航**：左上角可收起或展开侧栏。「工具箱」可单独折叠，任意工具页可通过「返回对话」回到原会话。侧栏底部「工作台设置」里可查看环境档案、系统体检、版块方案和开源选型。右上角可切换浅色与深色。
 
 | 页面 | 内容 |
 |---|---|
 | 新会话 | 任务输入框与快捷示例，切换模式后示例随之变化 |
-| **学习通课程** | 汇总卡（待交/逾期/24h/平均得分率）、课程与作业增删改、标记已交/录入分数、JSON 导入导出、示例数据；只打开官方链接，提交本人操作 |
+| **作业清单（学习通课程）** | 汇总卡（待交/逾期/24h/平均得分率）、课程与作业增删改、标记已交/录入分数、JSON 导入导出、示例数据；只打开官方链接，提交本人操作 |
 | **找羊毛** | 关注关键词（localStorage 保存）、类型筛选（全部/羊毛/AI额度/好价）、来源状态与失败提示、价值分卡片、打开原帖；只读巡查，不下单不领券 |
-| **课程表** | 七天周视图（节次 × 星期）、单双周过滤、当前/下节课、连续空闲窗口、课程增删改、学期设置、JSON/ICS 导入、导出日历、上课提醒、独立自检 |
+| **课程表** | 七天周视图（节次 × 星期）、单双周过滤、当前/下节课、连续空闲窗口、课程增删改、学期设置、截图识别预览、JSON/ICS 导入、导出日历、上课提醒、独立自检 |
 | 刷课 / 作业 / 毕设竞赛 | 各版块六项 + 与模板复用关系 + GitHub 选型表 |
 | 会话 / 计划 | 选版块 → 生成模拟命令链 → 审批门禁（gate）演示 |
 | **通用 Agent（默认界面）** | 打开即 Agent 对话：输入框工具栏切换模式（通用 Agent / 回复工作流）、选专家、预载 skill；每步以可折叠步骤卡呈现思考/参数/观察，最终答案突出显示；副作用步弹批准卡（动作 + 参数 + digest）批准后续跑；模式/专家/skill 选择持久化；窄屏侧栏可折叠 |
-| 工具箱 | 侧栏分组：课程表 / 刷课 / 作业 / 毕设竞赛 / 找羊毛 / 学习通课程，功能不变 |
-| **真实桌面模式** | 切到「回复工作流」，在「＋ 工具 → 高级选项」里勾选剪贴板桥接：先复制对方消息 → 点发送 → 工具读剪贴板 → 决策起草 → **回复写入剪贴板**，用户自行粘贴；不自动发送 |
+| 工具箱 | 侧栏分组：资源市场 / 刷课 / 实验报告 / 毕设竞赛 / 找羊毛；课程表与作业清单在「我的校园」 |
+| **[资源市场](docs/market.md)** | `#market`：发现、我的资源库、创作者中心。仅分发本机目录中的声明式资源；安装不等于启用，扩权后需重新确认。 |
+| **真实桌面模式** | 切到「回复工作流」，在「＋ → 高级运行选项」里勾选剪贴板桥接：先复制对方消息 → 点发送 → 工具读剪贴板 → 决策起草 → **回复写入剪贴板**，用户自行粘贴；不自动发送 |
 | 开源选型 | 查看各版块的候选项目与角色 |
 | 环境档案 | 查看本地档案 `data/profile.local.json`（gitignored）（保存时后端强制脱敏清洗） |
 | 体检 | 模拟 `doctor`，检测 `REPLACE-*` 占位档案并判 DEGRADED |
@@ -119,10 +132,16 @@ npm run eval   # 任务级 eval（14 例，mock 离线跑完整 run；不进 npm
 | GET | `/api/health` | 体检（占位档案检测） |
 | GET/PUT | `/api/profile` | 读取 / 写回脱敏档案 |
 | POST | `/api/plan` | `{sectionId, task}` → 模拟计划与审批 gate |
+| GET/POST | `/api/market` | 获取本机目录与授权状态；修改须携带当前 `rev` 与 `action`，版本冲突返回 409，审核操作另需本机审核角色 |
+| POST | `/api/market/scenes/:id/runs` | 仅显式启动工作台使用。与普通异步任务相同的请求体，校验已启用场景与专家、技能是否一致；查询、审批和取消沿用原任务接口 |
+| GET | `/api/campus/today` | 本地课程、作业、摸鱼指数与时间规划，`?at=ISO` 可用于演示 |
+| POST | `/api/timetable/recognize` | `{preset,model,baseUrl?,image}`，图片为本机重编码的 JPEG data URL。只返回待核对课程，合并时使用 `/api/timetable/import`，`source: "screenshot"`、`mode: "merge"` 及 `expectedUpdatedAt` |
+| POST | `/api/models/test` | 发送固定测试消息，返回模型名与耗时 |
+| DELETE | `/api/agent/threads/:id` | 删除整组问答与短期缓存，仍有运行中任务时拒绝 |
 | GET | `/api/models` `/api/tools` | 模型预设（含 key 就绪状态）/ 工具注册表 |
 | DELETE | `/api/agent/runs/:id` `/api/agent/runs` | 删除单条 / 清空历史（保留运行中的任务）。单删排队中或正在执行的任务返回 `409 RUN_BUSY`，应先取消并等待终态 |
 | POST | `/api/agent/run` | `{preset, task, approvalToken, mode?, goal?, expert?, skills?, planner?, memory?, remember?, budget?, ...}` → 同步兼容入口，落盘轨迹 |
-| POST | `/api/agent/runs` | 异步创建 run，202 返回状态；进度走 state 轮询或 SSE。前端在后台标签和工具页暂停轮询，待批时降低频率 |
+| POST | `/api/agent/runs` | 通用 Agent 可传 `conversation:true`、`parentRunId` 及 `stream:true`，按 `threadId` 分组。异步创建 run，202 返回状态；进度走 state 轮询或 SSE。前端在后台标签和工具页暂停轮询，待批时降低频率 |
 | GET | `/api/agent/runs/:id/state` / `/events` | 状态机快照 / SSE 事件流（回放 trace + 增量） |
 | POST | `/api/agent/runs/:id/resume` / `/cancel` | 批准待批动作后从拦截步续跑 / 取消运行 |
 | POST | `/api/agent/approval` | `{actions:[{step,tool,args}]}` 或旧 `{steps,task,realMode}` → 一次性 token，绑定动作 digest |
@@ -169,7 +188,7 @@ npm run eval   # 任务级 eval（14 例，mock 离线跑完整 run；不进 npm
 
 ## 学习通课程（本地管理）
 
-左侧导航「学习通课程」与课程表、找羊毛等版块平级。只管理你自己录入或 JSON 导入的课程与作业信息：待交/逾期/24 小时内/7 天内统计、每门课进度、平均得分率、标记已交、录入分数、导入导出与示例数据。
+从「我的校园 → 作业清单」进入。只管理你自己录入或 JSON 导入的课程与作业信息：待交/逾期/24 小时内/7 天内统计、每门课进度、平均得分率、标记已交、录入分数、导入导出与示例数据。
 
 - **边界**：不接收/保存学习通账号密码或 cookies，不登录、不抓取学习通，不自动刷课、不自动答题、不自动提交作业。导入 JSON 中出现 password/cookie/token 等凭据字段的条目会被整条拒绝。课程/作业链接只允许 `https://chaoxing.com` 或其子域名，点击后由你本人在官方页面操作提交。
 - **数据**：`runs/chaoxing/state.json`（gitignored，原子写、0600），可用 `MOYU_CHAOXING_FILE` 覆盖。删除课程会级联删除其作业并返回删除数。
@@ -219,8 +238,8 @@ node server.js
 - **预算**：`budget:{maxSteps, maxDurationMs, maxModelCalls}`，引擎包装 `provider.chat` 计数（planner/decider/draft/修复全计入；anyjev 不走 chat 不计数），超限 `failed` + `BUDGET_EXCEEDED`，`record.usage` 记录 stepsExecuted/modelCalls/repairAttempts/durationMs。
 - **结构化输出修复**（`lib/structured.js`）：decider/draft/planner 解析失败时把错误与原文片段回喂模型修复一次，仍失败报错/转人工；mock provider 不触发。`repairAttempts` 进 decision 与 usage。
 - **低置信升级**：决策 `confidence` 低于阈值（默认 0.5，`confidenceThreshold` 可配，0 关闭）标记 `needsHuman`，后续副作用步强制 gate 再次确认——初始 run 携带的批准不算复核，resume 批准该动作 digest 后才续跑。规则层高危检测与模型结果取更保守者（danger 取大、任一 ask_human 即 ask_human）。
-- **长期记忆**（`lib/memory.js`）：`runs/memory.json`（gitignored、0600、原子写），条目 `{kind: preference|fact|lesson, text, tags, uses, lastUsedAt}`，容量上限（默认 500）+ TTL（默认 180 天）清理。`memory:true` 时按任务/标签关键词检索 top-k 注入 planner 与 draft 上下文；`remember:true` 时终态沉淀一条脱敏 lesson（只含状态/意图/错误码，不含原文）。前端输入框「＋ 工具 → 高级选项」面板内有记忆面板（列表/添加/删除）与 planner/记忆开关。API：`GET/POST/DELETE /api/agent/memory[/:id]`。
-- **任务级 eval**（`eval/cases.json` + `eval/run.js`）：14 例（正常草稿、高危转人工、低置信升级、工具失败不降级、审批 digest 不符、预算超限、planner 非法/正常、记忆注入、结构化修复、loop 基础/skill/专家/写 gate 续跑），mock/fake provider 离线跑完整 run 并断言，`npm run eval` 输出通过率；不进 `npm test`，CI 可单独加一步。
+- **长期记忆**（`lib/memory.js`）：`runs/memory.json`（gitignored、0600、原子写），条目 `{kind: preference|fact|lesson, text, tags, uses, lastUsedAt}`，容量上限（默认 500）+ TTL（默认 180 天）清理。`memory:true` 时按任务/标签关键词检索 top-k 注入 planner 与 draft 上下文；`remember:true` 时终态沉淀一条脱敏 lesson（只含状态/意图/错误码，不含原文）。前端输入框「＋ → 高级运行选项」面板内有记忆面板（列表/添加/删除）与 planner/记忆开关。API：`GET/POST/DELETE /api/agent/memory[/:id]`。
+- **任务级 eval**（`eval/cases.json` + `eval/run.js`）：15 例（正常草稿、高危转人工、低置信升级、工具失败不降级、审批 digest 不符、预算超限、planner 非法/正常、记忆注入、结构化修复、loop 基础/skill/专家/写 gate 续跑），mock/fake provider 离线跑完整 run 并断言，`npm run eval` 输出通过率；不进 `npm test`，CI 可单独加一步。
 
 ### 通用 Agent（loop / skill / 专家 / 工作区工具）
 
@@ -331,7 +350,7 @@ moyu-agent-workbench/
   server.js               # 零依赖后端 + API（含 /api/agent/*）
   lib/data.js             # v0.2 方案结构化数据
   lib/profile.js          # 档案读写 + 脱敏清洗 + 占位检测
-  lib/models.js           # 可替换大模型适配层（9 预设含 mock，OpenAI 兼容）
+  lib/models.js           # 可替换大模型适配层（10 预设含 mock，OpenAI 兼容）
   lib/agent.js            # agent 执行引擎 v3（契约门禁/digest 审批/异步状态机/planner/预算/升级）
   lib/planner.js          # planner：模型选工具组计划 + 硬校验 + 失败重规划
   lib/verifier.js         # 计划静态校验 + 结果校验
@@ -339,7 +358,11 @@ moyu-agent-workbench/
   lib/structured.js       # 结构化输出解析 + 一次修复
   eval/cases.json         # 任务级 eval 用例集（npm run eval）
   eval/run.js             # eval runner（mock 离线断言通过率）
-  lib/registry.js         # 统一工具注册表（jev+工作区+skill+专家）
+  lib/registry.js         # 统一工具注册表（jev+工作区+skill+专家+MCP）
+  lib/market*.js          # 本机目录、权限与依赖、审核、运行时和本机连接器
+  public/composer.*       # 一体化输入框交互与样式
+  public/market*          # 发现、资源管理、创作与审核
+  docs/market.md          # 本机市场使用说明
   lib/loop.js             # 通用 agent loop（ReAct 工具循环）
   lib/workspace-tools.js  # fs/shell/web 工具（jail/密钥拒绝/SSRF 防护）
   lib/skills.js           # skill 发现与 skill.<name> 工具（只注入指令）
@@ -404,6 +427,6 @@ moyu-agent-workbench/
 - 凭据字段采用**正向白名单**，只允许 `{ref, env, encrypted:true}`，任何未知字段（含 `token`/`apiKey` 等）保存时一律丢弃，杜绝明文夹带。
 - 审计与轨迹**默认脱敏**：对话原文只存 SHA-256 指纹，不落明文；需要完整内容做本地调试时显式设 `MOYU_AUDIT_FULL=1`（自带风险）。侧栏标题仅保留前 24 字预览。
 - 运行记录有保留期与上限：默认 7 天 / 最多 100 个 run，可用 `MOYU_RUN_TTL_DAYS`、`MOYU_RUN_MAX` 调整（设为 0 关闭）。
-- **课表属个人数据**：含作息、教室与教师，`data/timetable.json` 默认被 `.gitignore` 忽略；接口同样受 Host/Origin/token 三重防护，不联网、不上传。
+- **课表属个人数据**：含作息、教室与教师，`data/timetable.json` 默认被 `.gitignore` 忽略；课表管理和规划在本机计算。点击「开始识别」会把所选截图发给指定视觉模型，先裁去隐私。
 - `data/profile.example.json` 是可分享的占位模板；运行时档案 `data/profile.local.json` 已被 gitignore，不应提交；`pack` 语义上不带出凭据引用清单。
-- 本工作台默认不主动访问外部网络；仅在选择 live 模型时调用对应 API，或通用 agent 模式下模型调用 `web.fetch` 时抓取 https 页面（SSRF 防护见上）。
+- 本机市场数据在 `data/market.local.json`，未提交的创作草稿在当前浏览器。外部模型、语音识别、网页工具和优惠数据源可能联网；自备 MCP 服务也可能向第三方转发查询。请先核对数据范围与费用。

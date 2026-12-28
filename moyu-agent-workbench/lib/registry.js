@@ -15,6 +15,7 @@ const workspace = require('./workspace-tools');
 const browser = require('./browser-tools');
 const skills = require('./skills');
 const experts = require('./experts');
+const runtime = require('./market-runtime');
 
 function buildTools() {
   const base = { ...jev.tools, ...workspace.tools, ...browser.tools, ...skills.skillTools() };
@@ -27,7 +28,7 @@ function buildTools() {
     tool.requiresApproval = (tool.whitelist || [])
       .some((n) => tools[n] && tools[n].requiresApproval);
   }
-  return tools;
+  return { ...tools, ...runtime.connectors() };
 }
 
 function validateArgs(toolName, args) {
@@ -57,10 +58,18 @@ function loopToolNames(tools) {
     .filter((n) => !/^(jev\.|desktop\.|llm\.|audit\.)/.test(n));
 }
 
-function describeSkills() { return skills.describeSkills(); }
+function describeSkills() {
+  const data = skills.describeSkills();
+  const existing = new Set(data.skills.map(s => s.name));
+  data.skills.push(...runtime.prompts('skill').filter(s => !existing.has(s.name)));
+  return data;
+}
 function describeExperts() {
   const tools = buildTools();
-  return experts.describeExperts(Object.keys(tools), tools);
+  const data = experts.describeExperts(Object.keys(tools), tools);
+  const existing = new Set(data.experts.map(e => e.name));
+  data.experts.push(...runtime.prompts('agent').filter(e => !existing.has(e.name)));
+  return data;
 }
 
 module.exports = {

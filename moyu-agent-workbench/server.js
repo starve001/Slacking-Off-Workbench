@@ -23,6 +23,7 @@ const profileStore = require('./lib/profile');
 const models = require('./lib/models');
 const agent = require('./lib/agent');
 const registry = require('./lib/registry');
+const market = require('./lib/market');
 const desktop = require('./lib/desktop');
 const decider = require('./lib/decider');
 const course = require('./lib/course');
@@ -32,6 +33,8 @@ const homeworkEval = require('./lib/eval/homework.eval');
 const project = require('./lib/project');
 const projectEval = require('./lib/eval/project.eval');
 const timetable = require('./lib/timetable');
+const campus = require('./lib/campus');
+const timetableImage = require('./lib/timetable-image');
 const timetableEval = require('./lib/eval/timetable.eval');
 const deals = require('./lib/deals');
 const chaoxing = require('./lib/chaoxing');
@@ -202,6 +205,11 @@ function agentOptionsFromBody(body) {
     }
     out.mode = body.mode;
   }
+  if (out.mode === 'loop' && body.conversation === true) {
+    out.conversation = true;
+    out.stream = body.stream === true;
+    if (body.parentRunId) out.parentRunId = String(body.parentRunId);
+  }
   if (body.goal !== undefined) out.goal = String(body.goal).slice(0, 4000);
   if (body.expert !== undefined && body.expert !== null && body.expert !== '') {
     const names = registry.describeExperts().experts.map((e) => e.name);
@@ -233,7 +241,7 @@ function agentOptionsFromBody(body) {
 }
 
 const MAX_JSON_BODY_BYTES = 1_000_000;
-function readJsonBody(req, cb) {
+function readJsonBody(req, cb, maxBytes = MAX_JSON_BODY_BYTES) {
   const chunks = [];
   let size = 0;
   let settled = false;
@@ -244,7 +252,7 @@ function readJsonBody(req, cb) {
   };
   req.on('data', (chunk) => {
     size += chunk.length;
-    if (size > MAX_JSON_BODY_BYTES) {
+    if (size > maxBytes) {
       const err = new Error('请求体过大');
       err.statusCode = 413;
       done(err);
@@ -366,7 +374,7 @@ function sendTimetableError(res, e) {
 function timetableSnapshot({ week, now }) {
   const data = timetable.read();
   const view = timetable.view(data, { week, now });
-  return { ...view, courses: data.courses, today: timetable.today(data, { now }) };
+  return { ...view, updatedAt: data.updatedAt, courses: data.courses, today: timetable.today(data, { now }) };
 }
 
 function health() {
@@ -428,6 +436,21 @@ function handleApi(req, res, url) {
       ...m,
       keyReady: (m.id === 'mock' || m.noKey) ? true : Boolean(process.env[m.env]),
     })));
+  }
+  if (p === '/api/models/test' && method === 'POST') {
+    return readJsonBody(req, async (err, body) => {
+      if (err) return sendJsonBodyError(res, err);
+      try {
+        const { provider } = buildProvider(body);
+        if (provider.mock) return send(res, 400, { error: '本地模拟不连接模型。' });
+        const start = Date.now();
+        const reply = await provider.chat([{ role: 'user', content: '仅回复 OK' }], { timeoutMs: 30000 });
+        if (!reply.content?.trim()) throw new Error('模型没有返回正文');
+        return send(res, 200, { ms: Date.now() - start, model: provider.model });
+      } catch (e) {
+        return send(res, 400, { error: e.statusCode ? e.message : '连接失败，请检查模型名称、密钥和服务地址。' });
+      }
+    });
   }
   if (p === '/api/models/local' && method === 'GET') {
     // 本地 Ollama 探测：可用性 + 已装模型；未装时给安装提示，不报错。
@@ -552,6 +575,10 @@ function handleApi(req, res, url) {
     return send(res, 200, { deleted: project.deleteSession(sid) });
   }
   // ---------- 课程表（P4，纯本地）----------
+  if (p === '/api/campus/today' && method === 'GET') {
+    try { return send(res, 200, campus.snapshot(atParam(url.searchParams.get('at')))); }
+    catch { return send(res, 500, { error: '日程读取失败，请检查本地课表和作业数据。' }); }
+  }
   if (p === '/api/timetable/meta' && method === 'GET') return send(res, 200, timetable.describe());
   if (p === '/api/timetable' && method === 'GET') {
     try {
@@ -597,6 +624,20 @@ function handleApi(req, res, url) {
   if (p.startsWith('/api/timetable/courses/') && method === 'DELETE') {
     const id = decodeURIComponent(p.slice('/api/timetable/courses/'.length).split('/')[0]);
     try { return send(res, 200, timetable.removeCourse(id)); } catch (e) { return sendTimetableError(res, e); }
+  }
+  if (p === '/api/timetable/recognize' && method === 'POST') {
+    return readJsonBody(req, async (err, body) => {
+      if (err) return sendJsonBodyError(res, err);
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
+      try {
+        const { provider } = buildProvider(body);
+        const courses = await timetableImage.recognize(provider, body.image, controller.signal);
+        if (!res.destroyed) send(res, 200, { courses });
+      } catch (e) {
+        if (!res.destroyed) send(res, 400, { error: e.message });
+      }
+    }, 4050000);
   }
   if (p === '/api/timetable/import' && method === 'POST') {
     return readJsonBody(req, (err, body) => {
@@ -685,6 +726,19 @@ function handleApi(req, res, url) {
   }
 
   // ---------- 通用 agent 注册表：全部工具契约 / 专家 / skill ----------
+  if (p === '/api/market' && method === 'GET') {
+    try { return send(res, 200, market.view(registry)); }
+    catch (e) { return send(res, 500, { error:e.message }); }
+  }
+  if (p === '/api/market' && method === 'POST') {
+    return readJsonBody(req, async (err, body) => {
+      if (err) return sendJsonBodyError(res, err);
+      try {
+        await market.mutate(body, { using:agent.usingMarket, cancel:agent.cancelRun });
+        return send(res, 200, market.view(registry));
+      } catch (e) { return send(res, e.statusCode || 400, { error:e.message, code:e.code }); }
+    });
+  }
   if (p === '/api/agent/tools' && method === 'GET') return send(res, 200, { tools: registry.listTools() });
   if (p === '/api/agent/experts' && method === 'GET') return send(res, 200, registry.describeExperts());
   if (p === '/api/agent/skills' && method === 'GET') return send(res, 200, registry.describeSkills());
@@ -753,7 +807,9 @@ function handleApi(req, res, url) {
       } catch (e) { return send(res, e.statusCode || 400, { error: e.message, code: e.code }); }
     });
   }
-  if (p === '/api/agent/runs' && method === 'POST') {
+  // An explicit desk launch uses the normal run schema and all its safety checks.
+  const sceneRun = p.match(/^\/api\/market\/scenes\/(market-[a-z0-9-]+)\/runs$/);
+  if ((p === '/api/agent/runs' || sceneRun) && method === 'POST') {
     // 异步创建：202 立即返回状态，进度走 SSE / state 轮询。
     return readJsonBody(req, (err, body) => {
       if (err) return sendJsonBodyError(res, err);
@@ -762,6 +818,7 @@ function handleApi(req, res, url) {
         if (!approvalsObj) return send(res, 403, { error: '审批凭证无效、已使用或已过期，请重新批准' });
         const { provider, providerSpec } = buildProvider(body);
         const state = agent.startRun(provider, {
+          marketScene: sceneRun?.[1],
           task: body.task,
           realMode: body.realMode === true,
           approvals: approvalsObj,
@@ -781,6 +838,11 @@ function handleApi(req, res, url) {
   if (p === '/api/agent/runs' && method === 'DELETE') {
     const n = agent.clearRuns();
     return send(res, 200, { cleared: n });
+  }
+  const threadMatch = p.match(/^\/api\/agent\/threads\/([A-Za-z0-9_-]{1,64})$/);
+  if (threadMatch && method === 'DELETE') {
+    try { return send(res, 200, { deleted: agent.deleteThread(threadMatch[1]) }); }
+    catch (e) { return send(res, e.code === 'RUN_BUSY' ? 409 : 500, { error: e.message, code: e.code }); }
   }
   const runMatch = p.match(/^\/api\/agent\/runs\/([^/]+)(?:\/(state|events|cancel|resume))?$/);
   if (runMatch) {

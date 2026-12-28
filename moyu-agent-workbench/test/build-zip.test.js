@@ -23,7 +23,11 @@ test('运行包保留服务端核验模块和前端资源，排除顶层评测�
   for (const name of fs.readdirSync(path.join(root, 'public'))) {
     if (/\.(js|html|css|svg)$/.test(name)) assert.ok(contains('public/' + name), name);
   }
-  for (const item of ['eval/', 'test/', 'runs/', 'data/profile.local.json', 'data/timetable.json', '.env']) {
+  for (const file of ['catalog', 'mcp', 'publish', 'runtime']) {
+    assert.ok(contains(`lib/market-${file}.js`), `缺少市场模块 ${file}`);
+  }
+  assert.ok(contains('docs/market.md'));
+  for (const item of ['eval/', 'test/', 'runs/', 'data/profile.local.json', 'data/timetable.json', 'data/market.local.json', 'browser-profile/', '.env']) {
     assert.equal(contains(item), false, `不应包含 ${item}`);
   }
 });

@@ -187,6 +187,7 @@ async function runLoop(opts) {
     // 白名单与契约校验：越权/非法参数作为 observation 回喂模型自纠，不执行。
     let preError = null;
     if (!toolNames.includes(toolName) || !tools[toolName]) {
+      if (opts.denied) return finish('failed', { error:{ message:opts.denied(toolName), code:'MARKET_DENIED', step } });
       preError = `工具 ${toolName} 不在本 loop 白名单内，可用：${toolNames.join(', ')}`;
     } else {
       try { validateArgs(toolName, args); } catch (e) { preError = e.message; }

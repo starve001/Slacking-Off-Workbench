@@ -7,7 +7,7 @@
   "name": "moyu-agent-workbench",
   "private": true,
   "scripts": {
-    "check": "node --check server.js && node --check public/app.js && node --check public/run-monitor.js && node --check lib/agent.js && node --check lib/jev-tools.js && node --check lib/decider.js && node --check lib/models.js && node --check lib/mock-loop.js && node --check lib/deals.js && node --check lib/chaoxing.js && node --check lib/planner.js && node --check lib/verifier.js && node --check lib/memory.js && node --check lib/structured.js && node --check eval/run.js && node --check lib/registry.js && node --check lib/loop.js && node --check lib/skills.js && node --check lib/experts.js && node --check lib/workspace-tools.js && node --check lib/paths.js && node --check scripts/build-zip.js && node --check desktop/main.js && node --check lib/browser-tools.js && node --check lib/ollama.js",
+    "check": "node --check server.js && node --check public/composer.js && node --check public/market.js && node --check public/market-creator.js && node --check lib/market.js && node --check lib/market-catalog.js && node --check lib/market-runtime.js && node --check lib/market-mcp.js && node --check lib/market-publish.js && node --check public/app.js && node --check public/campus.js && node --check public/image-import.js && node --check public/replies.js && node --check public/run-monitor.js && node --check lib/agent.js && node --check lib/campus.js && node --check lib/dialogue.js && node --check lib/chat-stream.js && node --check lib/timetable-image.js && node --check lib/jev-tools.js && node --check lib/decider.js && node --check lib/models.js && node --check lib/mock-loop.js && node --check lib/deals.js && node --check lib/chaoxing.js && node --check lib/planner.js && node --check lib/verifier.js && node --check lib/memory.js && node --check lib/structured.js && node --check eval/run.js && node --check lib/registry.js && node --check lib/loop.js && node --check lib/skills.js && node --check lib/experts.js && node --check lib/workspace-tools.js && node --check lib/paths.js && node --check scripts/build-zip.js && node --check desktop/main.js && node --check lib/browser-tools.js && node --check lib/ollama.js",
     "start": "node server.js",
     "test": "node --test",
     "eval": "node eval/run.js",
@@ -16,7 +16,7 @@
     "desktop:dev": "electron .",
     "desktop:build": "electron-builder --win nsis portable"
   },
-  "version": "0.4.0",
+  "version": "0.5.0",
   "bin": "server.js",
   "pkg": {
     "assets": [
